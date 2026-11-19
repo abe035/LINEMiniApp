@@ -84,6 +84,27 @@ html, body {
   font-size: 0.95rem;
 }
 
+.home-page__authority {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 280px);
+  margin: 16px auto 0;
+  color: #5f8271;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+.home-page__authority input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(50, 125, 91, 0.25);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.8);
+  color: #21433b;
+  font: inherit;
+}
+
 .home__buttons {
   display: flex;
   display: grid;
@@ -108,6 +129,10 @@ html, body {
   border-radius: 24px;
   text-decoration: none;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+#newRecruitmentButton[hidden] {
+  display: none;
 }
 
 .home-card:hover,
@@ -270,6 +295,59 @@ html, body {
 
 .registration-office-row .form-group label {
   font-size: 1.4rem;
+}
+
+.registration-office-picker {
+  position: relative;
+}
+
+.registration-office-options {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #cbd9d0;
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+}
+
+.registration-office-options[hidden] {
+  display: none;
+}
+
+.registration-office-option {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid #edf2ef;
+  background: #ffffff;
+  color: #263b32;
+  font: inherit;
+  font-size: 1.2rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.registration-office-option:last-child {
+  border-bottom: 0;
+}
+
+.registration-office-option:hover,
+.registration-office-option:focus {
+  background: #edf8f0;
+  outline: none;
+}
+
+.registration-office-options__empty,
+.registration-office-options__more {
+  padding: 12px 14px;
+  color: #5f6b66;
+  font-size: 1.1rem;
 }
 
 .registration-office-add,

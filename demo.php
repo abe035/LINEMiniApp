@@ -4,12 +4,28 @@ header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET,POST");
 header("Access-Control-Allow-Headers: Content-Type");
 
+$apiStage = "設定ファイル読み込み";
+set_exception_handler(function (Throwable $error) use (&$apiStage): void {
+    error_log("demo.php {$apiStage} failed: " . $error->getMessage());
+    http_response_code(500);
+    if (!headers_sent()) {
+        header("Content-Type: application/json; charset=utf-8");
+    }
+    echo json_encode([
+        "error" => "API処理に失敗しました。",
+        "stage" => $apiStage,
+        "detail" => $error->getMessage()
+    ], JSON_INVALID_UTF8_SUBSTITUTE);
+});
+
 // 秘密ファイルへのアクセスを許可するフラグ
 define('ALLOW_ACCESS', true);
 
 // 【変更点】同じ階層（./）のファイルを読み込む
 require_once __DIR__ . '/secure_config.php';
+require_once __DIR__ . '/employ_password.php';
 
+$apiStage = "データベース接続";
 $host = defined('HOSTNAME') ? HOSTNAME : false;
 $dbname = defined('DBNAME') ? DBNAME : false;
 $user = defined('DBUSER') ? DBUSER : false;
@@ -19,6 +35,11 @@ $VALID_KEY = defined('VALID_KEY') ? VALID_KEY : false;
 
 if (!isset($_POST["db_ApiKey"]) ) {
     echo json_encode(["error" => "api key is not set"]);
+    exit;
+}
+
+if (!isset($_POST["db_ApiKey"]) || $_POST["db_ApiKey"] !== $VALID_KEY) {
+    echo json_encode(["error" => "invalid api key"]);
     exit;
 }
 
@@ -35,11 +56,7 @@ try {
     exit;
 }
 
-require_once 'db_log_util.php';
-$configPath = __DIR__ . '/db_logconfig.php';
-
-$logger = new LogUtil($configPath, $pdo);
-
+$apiStage = "APIトークン検証";
 $db_token = $_POST["db_token"] ?? "";
 
 $del = time() - 600;
@@ -70,27 +87,152 @@ if (!$row) {
 $pdo->prepare("DELETE FROM api_token WHERE token = :token")
     ->execute([':token' => $db_token]);
 
+function userHasAuthority(PDO $pdo, string $lineId, array $authorities, ?string $compId = null): bool
+{
+    if ($lineId === "" || $authorities === []) {
+        return false;
+    }
 
+    if (in_array(9, $authorities, true)) {
+        $systemAdmin = $pdo->prepare("
+            SELECT 1
+            FROM USER_TBL U
+            INNER JOIN STAFF_AUTH_TBL SA ON SA.ID = U.ID
+            WHERE U.LINE_ID = :lineId AND SA.AUTH = 9
+            LIMIT 1
+        ");
+        $systemAdmin->execute([":lineId" => $lineId]);
+        if ($systemAdmin->fetchColumn()) {
+            return true;
+        }
+    }
+
+    $placeholders = implode(",", array_fill(0, count($authorities), "?"));
+    $sql = "
+        SELECT 1
+        FROM USER_TBL U
+        INNER JOIN STAFF_AUTH_TBL SA ON SA.ID = U.ID
+        WHERE U.LINE_ID = ? AND SA.AUTH IN ({$placeholders})
+    ";
+    $params = array_merge([$lineId], $authorities);
+    if ($compId !== null) {
+        $sql .= " AND SA.COMP_ID = ?";
+        $params[] = $compId;
+    }
+    $sql .= " LIMIT 1";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return (bool)$stmt->fetchColumn();
+}
+
+function denyUnauthorizedAction(string $message = "この操作を行う権限がありません。"): void
+{
+    http_response_code(403);
+    echo json_encode(["error" => $message]);
+}
+
+function lineAccessTokenMatchesUser(string $lineId): bool
+{
+    static $verifiedUsers = [];
+    if (array_key_exists($lineId, $verifiedUsers)) {
+        return $verifiedUsers[$lineId];
+    }
+
+    $accessToken = $_POST["LiffAccessToken"] ?? "";
+    if ($lineId === "" || !is_string($accessToken) || $accessToken === "" || !function_exists("curl_init")) {
+        return $verifiedUsers[$lineId] = false;
+    }
+
+    $request = curl_init("https://api.line.me/v2/profile");
+    curl_setopt_array($request, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $accessToken],
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => 10
+    ]);
+    $response = curl_exec($request);
+    $status = curl_getinfo($request, CURLINFO_HTTP_CODE);
+    if ($response === false) {
+        error_log("LINE profile verification failed: " . curl_error($request));
+        curl_close($request);
+        return $verifiedUsers[$lineId] = false;
+    }
+    curl_close($request);
+
+    $profile = json_decode($response, true);
+    return $verifiedUsers[$lineId] = (
+        $status === 200
+        && is_array($profile)
+        && isset($profile["userId"])
+        && hash_equals($lineId, (string)$profile["userId"])
+    );
+}
 
 // POST データ取得
 $action = $_POST["action"] ?? "";
 // 現在の時刻取得
 $now = date("Y-m-d H:i:s");
 
+$lineBoundActions = [
+    "getUserData",
+    "registerUser",
+    "Bosyuu",
+    "BosyuuIchiranHyouzi",
+    "MyOuboRecruitmentList",
+    "BosyuuSyousaiHyouzi",
+    "Oubo",
+    "OuboIchiranHyouzi",
+    "OuboSyousaiHyouzi",
+    "changeFlag",
+    "REQ_CANCEL",
+    "RES_CANCEL"
+];
+if (in_array($action, $lineBoundActions, true)) {
+    $lineId = $_POST["LineID"] ?? "";
+    if (!is_string($lineId) || !lineAccessTokenMatchesUser($lineId)) {
+        http_response_code(403);
+        echo json_encode(["error" => "LINEユーザーを確認できませんでした。"]);
+        exit;
+    }
+}
+
 switch ($action) {
+
+    //-------------------------
+    // 登録フォーム用の事業所一覧
+    //-------------------------
+    case "getOfficeList":
+        $stmt = $pdo->query("
+            SELECT COMP_ID, COMP_NAME
+            FROM SISETU_TBL
+            ORDER BY COMP_NAME, COMP_ID
+        ");
+        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC), JSON_INVALID_UTF8_SUBSTITUTE);
+        break;
 
     //-------------------------
     // ユーザー情報の取得
     //-------------------------
     case "getUserData":
         $stmt = $pdo->prepare("
-            SELECT *,
-            EMPLOY.COMP_ID AS EM_COMP_ID,
-            SISETU.COMP_ID AS SI_COMP_ID
-            FROM EMPLOY_TBL EMPLOY
-            INNER JOIN SISETU_TBL SISETU
-            ON EMPLOY.COMP_ID = SISETU.COMP_ID
-            WHERE EMPLOY.LINE_ID = :LineID
+            SELECT
+                U.LINE_ID,
+                U.PHONE AS USER_PHONE,
+                U.MAIL AS USER_MAIL,
+                U.NAME,
+                SA.AUTH,
+                SA.SUM_SCORE,
+                SA.KAISUU,
+                SA.CANCEL,
+                SISETU.*
+            FROM USER_TBL U
+            INNER JOIN STAFF_AUTH_TBL SA
+                ON U.ID = SA.ID
+            LEFT JOIN SISETU_TBL SISETU
+                ON SA.COMP_ID = SISETU.COMP_ID
+            WHERE U.LINE_ID = :LineID
+            ORDER BY SA.AUTH DESC, SA.COMP_ID
         ");
 
         $stmt->execute([
@@ -104,6 +246,7 @@ switch ($action) {
     // ユーザ情報の登録
     // -------------------------
     case "registerUser":
+        $apiStage = "ユーザー登録入力検証";
         $officesJson = $_POST["Offices"] ?? "";
         $offices = is_string($officesJson) ? json_decode($officesJson, true) : null;
         if (!is_array($offices) || count($offices) === 0) {
@@ -147,8 +290,8 @@ switch ($action) {
         $requestedAuth = $_POST["EmployAuth"] ?? "";
         if (
             !is_string($inviteToken)
-            || !preg_match('/\A[a-f0-9]{62}(?:00|02)\z/', $inviteToken)
-            || !in_array($requestedAuth, ["0", "2"], true)
+            || !preg_match('/\A[a-f0-9]{62}(?:00|02|05)\z/', $inviteToken)
+            || !in_array($requestedAuth, ["0", "2", "5"], true)
             || hexdec(substr($inviteToken, -2)) !== (int)$requestedAuth
         ) {
             http_response_code(403);
@@ -157,8 +300,59 @@ switch ($action) {
         }
         $inviteAuth = hexdec(substr($inviteToken, -2));
 
-        $pdo->beginTransaction();
+        $password = $_POST["Password"] ?? null;
+        if (!is_string($password) || $password === "") {
+            http_response_code(400);
+            echo json_encode(["error" => "パスワードを入力してください。"]);
+            break;
+        }
         try {
+            $passwordHash = hashEmployPassword($password);
+        } catch (InvalidArgumentException $error) {
+            http_response_code(400);
+            echo json_encode(["error" => $error->getMessage()]);
+            break;
+        } catch (RuntimeException $error) {
+            http_response_code(500);
+            echo json_encode(["error" => $error->getMessage()]);
+            break;
+        }
+
+        $apiStage = "ユーザーID採番ロック取得";
+        $idLockName = "USER_TBL_ID_SEQUENCE";
+        $lockStatement = $pdo->prepare("SELECT GET_LOCK(:lockName, 10)");
+        $lockStatement->execute([":lockName" => $idLockName]);
+        if ((int)$lockStatement->fetchColumn() !== 1) {
+            throw new RuntimeException("ユーザーID採番ロックを取得できませんでした。");
+        }
+
+        try {
+            $pdo->beginTransaction();
+            $apiStage = "招待トークンと事業所の検証・ユーザーDB登録";
+
+            $lineId = $_POST["LineID"] ?? "";
+            if (!is_string($lineId) || trim($lineId) === "") {
+                $pdo->rollBack();
+                http_response_code(400);
+                echo json_encode(["error" => "LINEユーザーIDがありません。"]);
+                break;
+            }
+
+            $existingUserStatement = $pdo->prepare("
+                SELECT ID
+                FROM USER_TBL
+                WHERE LINE_ID = :lineId
+                LIMIT 1
+                FOR UPDATE
+            ");
+            $existingUserStatement->execute([":lineId" => $lineId]);
+            if ($existingUserStatement->fetchColumn() !== false) {
+                $pdo->rollBack();
+                http_response_code(409);
+                echo json_encode(["error" => "このLINEユーザーはすでに登録されています。"]);
+                break;
+            }
+
             $stmt = $pdo->prepare("
                 SELECT EXPIRES_AT, USED
                 FROM QR_TOKEN_TBL
@@ -211,34 +405,54 @@ switch ($action) {
                 break;
             }
 
+            $nextUserId = (int)$pdo->query("
+                SELECT COALESCE(MAX(CAST(ID AS UNSIGNED)), 0) + 1
+                FROM USER_TBL
+                WHERE ID REGEXP '^[0-9]+$'
+            ")->fetchColumn();
+            $userId = (string)$nextUserId;
+            $registeredAt = date("Y-m-d H:i:s");
+
             $stmt = $pdo->prepare("
-                INSERT INTO EMPLOY_TBL (
-                    COMP_ID,
-                    LINE_ID,
-                    EMPLOY_PASSWORD,
-                    PHONE,
-                    MAIL,
-                    NAME,
-                    EMPLOY_AUTH
+                INSERT INTO USER_TBL (
+                    ID, LINE_ID, PHONE, MAIL, NAME, PASSWORD,
+                    CREATE_AT, CREATE_BY, UPDATE_AT, UPDATE_BY
                 ) VALUES (
-                    :COMP_ID,
-                    :LINE_ID,
-                    :EMPLOY_PASSWORD,
-                    :PHONE,
-                    :MAIL,
-                    :NAME,
-                    :EMPLOY_AUTH
+                    :ID, :LINE_ID, :PHONE, :MAIL, :NAME, :PASSWORD,
+                    :CREATE_AT, :CREATE_BY, :UPDATE_AT, :UPDATE_BY
+                )
+            ");
+            $stmt->execute([
+                ":ID" => $userId,
+                ":LINE_ID" => $lineId,
+                ":PHONE" => $_POST["Tel"] ?? "",
+                ":MAIL" => $_POST["Email"] ?? "",
+                ":NAME" => $_POST["Name"] ?? "",
+                ":PASSWORD" => $passwordHash,
+                ":CREATE_AT" => $registeredAt,
+                ":CREATE_BY" => $lineId,
+                ":UPDATE_AT" => $registeredAt,
+                ":UPDATE_BY" => $lineId
+            ]);
+
+            $stmt = $pdo->prepare("
+                INSERT INTO STAFF_AUTH_TBL (
+                    ID, COMP_ID, AUTH, SUM_SCORE, KAISUU, CANCEL,
+                    CREATE_AT, CREATE_BY, UPDATE_AT, UPDATE_BY
+                ) VALUES (
+                    :ID, :COMP_ID, :AUTH, 0, 0, 0,
+                    :CREATE_AT, :CREATE_BY, :UPDATE_AT, :UPDATE_BY
                 )
             ");
             foreach ($normalizedOffices as $office) {
                 $stmt->execute([
+                    ":ID" => $userId,
                     ":COMP_ID" => $office["compId"],
-                    ":LINE_ID" => $_POST["LineID"] ?? "",
-                    ":EMPLOY_PASSWORD" => $_POST["Password"] ?? "",
-                    ":PHONE" => $_POST["Tel"] ?? "",
-                    ":MAIL" => $_POST["Email"] ?? "",
-                    ":NAME" => $_POST["Name"] ?? "",
-                    ":EMPLOY_AUTH" => $inviteAuth
+                    ":AUTH" => $inviteAuth,
+                    ":CREATE_AT" => $registeredAt,
+                    ":CREATE_BY" => $lineId,
+                    ":UPDATE_AT" => $registeredAt,
+                    ":UPDATE_BY" => $lineId
                 ]);
             }
             $pdo->commit();
@@ -248,6 +462,9 @@ switch ($action) {
                 $pdo->rollBack();
             }
             throw $error;
+        } finally {
+            $releaseLock = $pdo->prepare("SELECT RELEASE_LOCK(:lockName)");
+            $releaseLock->execute([":lockName" => $idLockName]);
         }
         break;
 
@@ -255,6 +472,31 @@ switch ($action) {
     // 募集情報の登録
     // -------------------------
     case "Bosyuu":
+        $lineId = $_POST["LineID"] ?? "";
+        $compId = $_POST["recruitmentCompId"] ?? "";
+        if (
+            !is_string($lineId)
+            || !is_string($compId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9], $compId)
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
+        $officeStatement = $pdo->prepare("
+            SELECT COMP_NAME
+            FROM SISETU_TBL
+            WHERE COMP_ID = :COMP_ID
+            LIMIT 1
+        ");
+        $officeStatement->execute([":COMP_ID" => $compId]);
+        $registeredOfficeName = $officeStatement->fetchColumn();
+        if ($registeredOfficeName === false) {
+            http_response_code(400);
+            echo json_encode(["error" => "事業所が見つかりません。"]);
+            break;
+        }
+
         $stmt = $pdo->query("SELECT COALESCE(MAX(REQ_ID), 0) + 1 AS next_id FROM REQ_TBL");
         $nextId = $stmt->fetchColumn();
         $recruitmentName = trim($_POST["recruitmentName"] ?? '') ?: '(仮)Y.T';
@@ -296,8 +538,8 @@ switch ($action) {
         ");
         $stmt->execute([
             ":REQ_ID" => $nextId,
-            ":COMP_ID" => $_POST["recruitmentCompId"] ?? '',
-            ":COMP_NAME" => $_POST["recruitmentCompName"] ?? '',
+            ":COMP_ID" => $compId,
+            ":COMP_NAME" => $registeredOfficeName,
             ":NAME" => $_POST["recruitmentManagerName"] ?? '',
             ":START" => $_POST["recruitmentStartDateTime"] ?? null,
             ":USER_NAME" => $recruitmentName,
@@ -321,8 +563,36 @@ switch ($action) {
     // 募集情報の取得(募集情報一覧表示)
     //-------------------------
     case "BosyuuIchiranHyouzi":
+        $lineId = $_POST["LineID"] ?? "";
+        if (
+            !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [0, 2, 5, 9])
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         if (($_POST["includeEnded"] ?? "0") === "1") {
-            $stmt = $pdo->query("SELECT * FROM REQ_TBL");
+            $stmt = $pdo->prepare("
+                SELECT REQ.*
+                FROM REQ_TBL REQ
+                WHERE (REQ.FLAG = 0 AND REQ.DELETE_FLAG = 0)
+                    OR EXISTS (
+                        SELECT 1
+                        FROM USER_TBL VIEWER
+                        INNER JOIN STAFF_AUTH_TBL VIEWER_AUTH
+                            ON VIEWER_AUTH.ID = VIEWER.ID
+                        WHERE VIEWER.LINE_ID = :LineID
+                            AND (
+                                VIEWER_AUTH.AUTH = 9
+                                OR (
+                                    VIEWER_AUTH.AUTH IN (2, 5)
+                                    AND VIEWER_AUTH.COMP_ID = REQ.COMP_ID
+                                )
+                            )
+                    )
+            ");
+            $stmt->execute([":LineID" => $lineId]);
         } else {
             $stmt = $pdo->query("SELECT * FROM REQ_TBL WHERE FLAG = 0 AND DELETE_FLAG = 0");
         }
@@ -334,6 +604,15 @@ switch ($action) {
     // 応募者本人の応募履歴を募集情報として取得
     //-------------------------
     case "MyOuboRecruitmentList":
+        $lineId = $_POST["LineID"] ?? "";
+        if (
+            !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [0, 2, 5, 9])
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         $stmt = $pdo->prepare("
             SELECT REQ.*, APPLICATION.RES_ID, APPLICATION.CREATE_BY AS OUBOSYA_LINE_ID
             FROM REQ_TBL REQ
@@ -345,7 +624,7 @@ switch ($action) {
             ) APPLICATION ON APPLICATION.REQ_ID = REQ.REQ_ID
         ");
         $stmt->execute([
-            ":LineID" => $_POST["LineID"]
+            ":LineID" => $lineId
         ]);
 
         echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
@@ -355,6 +634,15 @@ switch ($action) {
     // 募集情報の取得(LINEの応募リンククリック時)
     //-------------------------
     case "BosyuuSyousaiHyouzi":
+        $lineId = $_POST["LineID"] ?? "";
+        if (
+            !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [0, 2, 5, 9])
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         $stmt = $pdo->prepare("
             SELECT * 
             FROM REQ_TBL 
@@ -363,14 +651,40 @@ switch ($action) {
         $stmt->execute([
             ":REQ_ID" => $_POST["recruitmentID"]
         ]);
-        
-        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
+        $recruitments = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if ($recruitments) {
+            $recruitment = $recruitments[0];
+            $isPublicRecruitment = isset($recruitment["FLAG"], $recruitment["DELETE_FLAG"])
+                && (int)$recruitment["FLAG"] === 0
+                && (int)$recruitment["DELETE_FLAG"] === 0;
+            if (
+                !$isPublicRecruitment
+                && (!is_string($lineId)
+                    || !userHasAuthority($pdo, $lineId, [2, 5, 9], (string)$recruitment["COMP_ID"]))
+            ) {
+                denyUnauthorizedAction();
+                break;
+            }
+        }
+
+        echo json_encode($recruitments);
         break;
 
     //-------------------------
     // 応募情報の登録
     //-------------------------
     case "Oubo":
+        $lineId = $_POST["LineID"] ?? "";
+        $compId = $_POST["applyOfficeNumber"] ?? "";
+        if (
+            !is_string($lineId)
+            || !is_string($compId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9], $compId)
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         // 応募ID割り振りのための処理
         $stmt = $pdo->query("SELECT COALESCE(MAX(RES_ID), 0) + 1 AS next_id FROM RES_TBL");
         $nextId = $stmt->fetchColumn();
@@ -416,16 +730,30 @@ switch ($action) {
     // 応募情報の取得(応募情報一覧表示)
     //-------------------------
     case "OuboIchiranHyouzi":
+        $lineId = $_POST["LineID"] ?? "";
+        if (
+            !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9])
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         $showMatched = !empty($_POST["showMatched"]) && $_POST["showMatched"] === "1";
         $recruitmentAccessCondition = "
-            (
-                REQ.CREATE_BY = :OwnerLineID
-                OR EXISTS (
-                    SELECT 1
-                    FROM EMPLOY_TBL VIEWER
-                    WHERE VIEWER.LINE_ID = :ViewerLineID
-                        AND VIEWER.COMP_ID = REQ.COMP_ID
-                )
+            EXISTS (
+                SELECT 1
+                FROM USER_TBL VIEWER
+                INNER JOIN STAFF_AUTH_TBL VIEWER_AUTH
+                    ON VIEWER_AUTH.ID = VIEWER.ID
+                WHERE VIEWER.LINE_ID = :ViewerLineID
+                    AND (
+                        VIEWER_AUTH.AUTH = 9
+                        OR (
+                            VIEWER_AUTH.AUTH IN (2, 5)
+                            AND VIEWER_AUTH.COMP_ID = REQ.COMP_ID
+                        )
+                    )
             )
         ";
         $matchingCondition = $showMatched
@@ -455,9 +783,8 @@ switch ($action) {
             WHERE {$matchingCondition}
         ");
         $stmt->execute([
-            ":OwnerLineID" => $_POST["LineID"],
-            ":ViewerLineID" => $_POST["LineID"]
-	    ]);
+            ":ViewerLineID" => $lineId
+        ]);
 
         echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
         break;
@@ -489,14 +816,40 @@ switch ($action) {
         $stmt->execute([
             ":RES_ID" => $_POST["ApprovalID"]
         ]);
-        
-        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
+        $applications = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (
+            $applications
+            && !userHasAuthority(
+                $pdo,
+                (string)($_POST["LineID"] ?? ""),
+                [2, 5, 9],
+                (string)$applications[0]["REQ_COMP_ID"]
+            )
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
+        echo json_encode($applications);
         break;
 
     // -------------------------
     // 承認時、募集・応募テーブルのフラグ更新
     // -------------------------
 	case "changeFlag":
+        $lineId = $_POST["LineID"] ?? "";
+        $stmt = $pdo->prepare("SELECT COMP_ID FROM REQ_TBL WHERE REQ_ID = :REQ_ID");
+        $stmt->execute([":REQ_ID" => $_POST["recruitmentID"] ?? ""]);
+        $compId = $stmt->fetchColumn();
+        if (
+            $compId === false
+            || !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9], (string)$compId)
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         // 募集テーブルのフラグ更新
 	    $stmt = $pdo->prepare("
 	        UPDATE REQ_TBL SET 
@@ -531,6 +884,26 @@ switch ($action) {
     // 募集・応募キャンセル
     // -------------------------
     case "REQ_CANCEL":
+        $lineId = $_POST["LineID"] ?? "";
+        $stmt = $pdo->prepare("
+            SELECT COMP_ID, CREATE_BY
+            FROM REQ_TBL
+            WHERE REQ_ID = :REQ_ID
+        ");
+        $stmt->execute([":REQ_ID" => $_POST["recruitmentID"] ?? ""]);
+        $recruitment = $stmt->fetch(PDO::FETCH_ASSOC);
+        $isSystemAdmin = is_string($lineId)
+            && userHasAuthority($pdo, $lineId, [9]);
+        if (
+            !$recruitment
+            || !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9], (string)$recruitment["COMP_ID"])
+            || (!$isSystemAdmin && $recruitment["CREATE_BY"] !== $lineId)
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         // 募集テーブル
         $stmt = $pdo->prepare("
 	        UPDATE REQ_TBL 
@@ -549,6 +922,26 @@ switch ($action) {
 	    break;
 
     case "RES_CANCEL":
+        $lineId = $_POST["LineID"] ?? "";
+        $stmt = $pdo->prepare("
+            SELECT COMP_ID
+            FROM RES_TBL
+            WHERE RES_ID = :RES_ID AND CREATE_BY = :LINE_ID AND DELETE_FLAG = 0
+        ");
+        $stmt->execute([
+            ":RES_ID" => $_POST["OubosyaID"] ?? "",
+            ":LINE_ID" => is_string($lineId) ? $lineId : ""
+        ]);
+        $compId = $stmt->fetchColumn();
+        if (
+            $compId === false
+            || !is_string($lineId)
+            || !userHasAuthority($pdo, $lineId, [2, 5, 9], (string)$compId)
+        ) {
+            denyUnauthorizedAction();
+            break;
+        }
+
         // 応募テーブル
         $stmt = $pdo->prepare("
 	        UPDATE RES_TBL 

@@ -21,7 +21,7 @@
       </div>
 
       <div class="home__buttons">
-        <button onclick="go('Recruitment')" class="home__buttons__button home-card home-card--recruitment">
+        <button id="newRecruitmentButton" hidden onclick="go('Recruitment')" class="home__buttons__button home-card home-card--recruitment">
           <span class="home-card__icon" aria-hidden="true">＋</span>
           <span class="home-card__label">新規相談</span>
         </button>
@@ -38,16 +38,10 @@
           <span class="home-card__description">応募者を確認</span>
         </button>
 
-        <button id="userInviteButton" type="button" onclick="openUserInviteModal()" class="home__buttons__button home-card home-card--approval" style="display: none;">
+        <button id="userInviteButton" type="button" onclick="openUserInviteModal()" class="home__buttons__button home-card home-card--approval">
           <span class="home-card__icon" aria-hidden="true">✓</span>
           <span class="home-card__label">ユーザ招待</span>
           <span class="home-card__description">管理者にのみ招待可能</span>
-        </button>
-
-        <button onclick="go('UserRegistration')" class="home__buttons__button home-card home-card--approval">
-          <span class="home-card__icon" aria-hidden="true">✓</span>
-          <span class="home-card__label">登録ページ</span>
-          <span class="home-card__description">ユーザ情報を登録</span>
         </button>
       </div>
     </div>
@@ -63,16 +57,22 @@
       <form id="userRegistrationForm" onsubmit="registerUser(event)" novalidate>
         <div class="form-group">
           <label>所属事業所 <span style="color: #dc3545;">*必須</span></label>
-          <p class="registration-office-help">所属する事業所番号と事業所名を入力してください。複数ある場合は追加できます。</p>
+          <p class="registration-office-help">事業所名または事業所番号を入力し、候補から選択してください。選択するともう一方も自動入力されます。複数ある場合は追加できます。</p>
           <div id="userRegistrationOffices">
             <div class="registration-office-row" data-registration-office>
               <div class="form-group">
-                <label for="userRegistrationCompId">事業所番号</label>
-                <input type="text" id="userRegistrationCompId" data-office-id placeholder="例：1234567890" required />
+                <label for="userRegistrationCompName">事業所名</label>
+                <div class="registration-office-picker" data-office-picker="name">
+                  <input type="text" id="userRegistrationCompName" data-office-name placeholder="事業所名を入力または選択" autocomplete="off" required />
+                  <div class="registration-office-options" data-office-options role="listbox" hidden></div>
+                </div>
               </div>
               <div class="form-group">
-                <label for="userRegistrationCompName">事業所名</label>
-                <input type="text" id="userRegistrationCompName" data-office-name placeholder="例：〇〇介護事業所" required />
+                <label for="userRegistrationCompId">事業所番号</label>
+                <div class="registration-office-picker" data-office-picker="id">
+                  <input type="text" id="userRegistrationCompId" data-office-id placeholder="事業所番号を入力または選択" autocomplete="off" required />
+                  <div class="registration-office-options" data-office-options role="listbox" hidden></div>
+                </div>
               </div>
             </div>
           </div>
@@ -80,11 +80,17 @@
             <div class="registration-office-row" data-registration-office>
               <div class="form-group">
                 <label>事業所番号</label>
-                <input type="text" data-office-id placeholder="例：1234567890" required />
+                <div class="registration-office-picker" data-office-picker="id">
+                  <input type="text" data-office-id placeholder="事業所番号を入力または選択" autocomplete="off" required />
+                  <div class="registration-office-options" data-office-options role="listbox" hidden></div>
+                </div>
               </div>
               <div class="form-group">
                 <label>事業所名</label>
-                <input type="text" data-office-name placeholder="例：〇〇介護事業所" required />
+                <div class="registration-office-picker" data-office-picker="name">
+                  <input type="text" data-office-name placeholder="事業所名を入力または選択" autocomplete="off" required />
+                  <div class="registration-office-options" data-office-options role="listbox" hidden></div>
+                </div>
               </div>
               <button type="button" class="registration-office-remove" data-remove-office>この事業所を削除</button>
             </div>
@@ -122,7 +128,6 @@
         <input id="InviteToken" name="InviteToken" type="hidden"/>
 
         <p id="userRegistrationMessage" class="validation-message" role="alert" aria-live="polite" hidden></p>
-
         <div class="form-actions">
           <button type="submit" class="btn btn-submit">登録する</button>
         </div>
@@ -167,7 +172,11 @@
             </label>
             <label class="invite-modal__option">
               <input type="radio" name="userInviteType" value="2">
-              <span>管理ユーザー</span>
+              <span>担当者</span>
+            </label>
+            <label class="invite-modal__option">
+              <input type="radio" name="userInviteType" value="5">
+              <span>施設管理者</span>
             </label>
           </div>
         </div>
@@ -688,6 +697,8 @@
     // ----------------------
     // LIFF初期化とページ遷移処理
     // ----------------------
+    let registrationInviteVerified = false;
+
     window.onload = async () => {
       const script = document.createElement("script");
       script.src = "https://static.line-scdn.net/liff/edge/versions/2.22.3/sdk.js";
@@ -708,26 +719,40 @@
             const shouldRequestResend = confirm("招待QRコードの有効期限が切れています。\n再発行を依頼しますか？");
             if (shouldRequestResend) {
               await requestInviteResend();
-            } else {
+            } else if (canApply) {
               closeMiniApp();
             }
             return;
           }
+          registrationInviteVerified = true;
         }
 
         await getUserData();
 
+        if (page !== "UserRegistration") {
+          if (params.get("recruitmentID")) {
+            await setRecruitmentDetail();
+          } else if (params.get("ApprovalID")) {
+            await setApprovalDetail();
+          }
+          await loadRecruitmentData();
+          await loadAppliedRecruitmentData();
+          await loadApplyData();
+          await renderApplyList();
+        }
+
         // URLクエリに"page"パラメータがあればそのページを表示
         if (page) {
           go(page);
-        } else {
+        } else if (!params.get("recruitmentID") && !params.get("ApprovalID")) {
           go("TOP");
         }
       };
     };
 
+    // 招待トークンと付与権限をAPIで検証し、有効・期限切れ・無効を返す。
     async function verifyInviteToken(inviteToken, employAuth) {
-      if (!inviteToken || !["0", "2"].includes(employAuth)) return "invalid";
+      if (!inviteToken || !["0", "2", "5"].includes(employAuth)) return "invalid";
 
       try {
         const form = new FormData();
@@ -751,6 +776,7 @@
       }
     }
 
+    // 招待トークンの再送を発行者へ依頼し、処理後にミニアプリを閉じる。
     async function requestInviteResend() {
       const inviteToken = new URLSearchParams(window.location.search).get("InviteToken");
 
@@ -775,25 +801,6 @@
     }
 
     // ----------------------
-    // 初期化処理：ページ読み込み時に募集一覧と応募一覧を取得して表示する
-    // ----------------------
-    window.addEventListener('load', async () => {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('page') === 'UserRegistration') return;
-
-      // URLクエリに"recruitmentID"または"ApprovalID"があれば、該当する詳細ページを表示
-      if (params.get('recruitmentID')) {
-        await setRecruitmentDetail();
-      }else if (params.get('ApprovalID')) {
-        await setApprovalDetail();
-      }
-      await loadRecruitmentData();
-      await loadAppliedRecruitmentData();
-      await loadApplyData();
-      await renderApplyList();
-    });
-
-    // ----------------------
     // APIトークン取得
     // ----------------------
     let API_TOKEN = "";
@@ -805,10 +812,135 @@
       form.append("db_ApiKey", DB_API_KEY);
 
       const response = await fetch(TOKEN_API, { method: "POST", body: form });
-      const j = await response.json();
+      const responseBody = await response.text();
+      let j;
+      try {
+        j = JSON.parse(responseBody);
+      } catch {
+        throw new Error(`APIトークン取得APIの応答を解析できません (HTTP ${response.status}): ${responseBody || "(応答本文なし)"}`);
+      }
+      if (!response.ok) {
+        throw new Error(`APIトークンの取得に失敗しました (HTTP ${response.status}): ${responseBody}`);
+      }
+      if (!j || typeof j.db_token !== "string" || j.db_token === "") {
+        throw new Error(j?.error || `APIトークンを取得できませんでした: ${responseBody}`);
+      }
       document.getElementById("API_TOKEN").textContent = j.db_token;
       API_TOKEN = j.db_token;
       return j.db_token;
+    }
+
+    // SISETU_TBLから読み込んだ事業所一覧と、重複取得を防ぐ通信Promiseを保持する。
+    let registrationOffices = [];
+    let registrationOfficeLoadPromise = null;
+
+    // 登録フォームの各事業所欄に、現在の入力に応じた候補を表示する。
+    function populateRegistrationOfficeRows() {
+      document.querySelectorAll("#userRegistrationOffices [data-registration-office]").forEach(row => {
+        row.querySelectorAll("[data-office-options]").forEach(options => renderRegistrationOfficeOptions(options));
+      });
+    }
+
+    // 候補から確定選択された事業所を入力欄の状態から取得する。
+    function getRegistrationOfficeFromField(field) {
+      return registrationOffices.find(office => office.COMP_ID === field?.dataset.selectedCompId) || null;
+    }
+
+    // 入力文字に一致する事業所候補を作り、選択リストを更新する。
+    function renderRegistrationOfficeOptions(options, filterText = "") {
+      const picker = options.closest("[data-office-picker]");
+      const isNamePicker = picker.dataset.officePicker === "name";
+      const normalizedFilter = filterText.trim().toLocaleLowerCase();
+      const matches = registrationOffices.filter(office => {
+        const searchableText = isNamePicker
+          ? `${office.COMP_NAME} ${office.COMP_ID}`
+          : `${office.COMP_ID} ${office.COMP_NAME}`;
+        return searchableText.toLocaleLowerCase().includes(normalizedFilter);
+      });
+
+      options.replaceChildren();
+      matches.slice(0, 100).forEach(office => {
+        const option = document.createElement("button");
+        option.type = "button";
+        option.className = "registration-office-option";
+        option.setAttribute("role", "option");
+        option.textContent = isNamePicker ? office.COMP_NAME : office.COMP_ID;
+        option.addEventListener("mousedown", event => event.preventDefault());
+        option.addEventListener("click", () => selectRegistrationOffice(options, office));
+        options.appendChild(option);
+      });
+
+      if (matches.length > 100) {
+        const more = document.createElement("div");
+        more.className = "registration-office-options__more";
+        more.textContent = "候補が多いため、文字を入力して絞り込んでください。";
+        options.appendChild(more);
+      } else if (matches.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "registration-office-options__empty";
+        empty.textContent = "一致する事業所はありません。";
+        options.appendChild(empty);
+      }
+    }
+
+    // 選ばれた事業所名と事業所番号を両方の欄に反映する。
+    function selectRegistrationOffice(options, office) {
+      const row = options.closest("[data-registration-office]");
+      const idInput = row.querySelector("[data-office-id]");
+      const nameInput = row.querySelector("[data-office-name]");
+      idInput.value = office.COMP_ID;
+      nameInput.value = office.COMP_NAME;
+      idInput.dataset.selectedCompId = office.COMP_ID;
+      nameInput.dataset.selectedCompId = office.COMP_ID;
+      row.querySelectorAll("[data-office-options]").forEach(list => {
+        list.hidden = true;
+      });
+    }
+
+    // API経由でSISETU_TBLを取得し、候補表示用に整形する。
+    async function loadRegistrationOffices() {
+      if (registrationOffices.length > 0) return registrationOffices;
+      if (registrationOfficeLoadPromise) return registrationOfficeLoadPromise;
+
+      registrationOfficeLoadPromise = (async () => {
+        await getDB_tk();
+        const form = new FormData();
+        form.append("action", "getOfficeList");
+        form.append("db_token", API_TOKEN);
+        form.append("db_ApiKey", DB_API_KEY);
+
+        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const responseBody = await response.text();
+        let offices;
+        try {
+          offices = JSON.parse(responseBody);
+        } catch {
+          throw new Error(`事業所一覧を取得できません (HTTP ${response.status}): ${responseBody || "(応答本文なし)"}`);
+        }
+        if (!response.ok || !Array.isArray(offices)) {
+          throw new Error(offices?.error || `事業所一覧を取得できません (HTTP ${response.status})`);
+        }
+
+        registrationOffices = offices
+          .filter(office => office && office.COMP_ID != null && office.COMP_NAME != null)
+          .map(office => ({
+            COMP_ID: String(office.COMP_ID).trim(),
+            COMP_NAME: String(office.COMP_NAME).trim()
+          }))
+          .filter(office => office.COMP_ID !== "" && office.COMP_NAME !== "");
+        populateRegistrationOfficeRows();
+        if (registrationOffices.length === 0) {
+          throw new Error("SISETU_TBLに事業所が登録されていません。");
+        }
+        return registrationOffices;
+      })();
+
+      try {
+        return await registrationOfficeLoadPromise;
+      } catch (error) {
+        registrationOfficeLoadPromise = null;
+        throw error;
+      }
     }
 
     // ----------------------
@@ -821,7 +953,7 @@
 
       const params = new URLSearchParams(window.location.search);
       const employAuth = params.get("EmployAuth");
-      hiddenInput.value = ["0", "2"].includes(employAuth) ? employAuth : "";
+      hiddenInput.value = ["0", "2", "5"].includes(employAuth) ? employAuth : "";
       inviteTokenInput.value = params.get("InviteToken") || "";
     }
 
@@ -830,6 +962,10 @@
     // ----------------------
     function go(id) {
       if (id === "UserRegistration") {
+        if (!registrationInviteVerified) {
+          alert("ユーザー登録ページは有効な招待URLからのみ利用できます。");
+          return;
+        }
         if (!userDataLoaded) {
           alert("登録状況を確認できませんでした。時間をおいて再度アクセスしてください。");
           closeMiniApp();
@@ -840,20 +976,36 @@
           return;
         }
       }
+      if (id === "Recruitment" && !currentUserHasAuthority([2, 5, 9])) {
+        alert("募集を作成する権限がありません。");
+        return;
+      }
+      if (
+        id === "Apply"
+        && (!selectedRecruitmentItem || !currentUserHasAuthority([2, 5, 9]))
+      ) {
+        alert("応募する権限がありません。");
+        return;
+      }
 
       // 全てのページ要素を非表示にする
-      document.querySelectorAll(".page").forEach(p => {
-        p.style.display = "none";
+      document.querySelectorAll(".page").forEach(page => {
+        page.classList.remove("active");
       });
 
       // クリックまたはクエリで指定されたページを表示
       const target = document.getElementById(id);
       if (target) {
-        target.style.display = "block";
+        target.classList.add("active");
       }
 
       if (id === "UserRegistration") {
         applyEmployAuthFromUrl();
+        loadRegistrationOffices().catch(error => {
+          const message = document.getElementById("userRegistrationMessage");
+          message.textContent = error.message || "事業所一覧の取得に失敗しました。";
+          message.hidden = false;
+        });
       }
     }
 
@@ -868,6 +1020,7 @@
       }
     }
 
+    // 登録済み案内を閉じ、LIFFまたはブラウザの画面を終了する。
     function closeAlreadyRegisteredDialog() {
       document.getElementById("alreadyRegisteredDialog").close();
       if (liff.isInClient()) {
@@ -879,6 +1032,11 @@
 
     // 選択された権限の期限付き招待URLからQRコードを生成する
     async function generateInviteQrCode() {
+      if (!currentUserHasAuthority([5, 9])) {
+        alert("招待を行う権限がありません。");
+        return;
+      }
+
       const selectedType = document.querySelector('input[name="userInviteType"]:checked')?.value || '0';
       const canvas = document.getElementById('userInviteQrCode');
       const qrContainer = document.getElementById('userInviteQrContainer');
@@ -898,7 +1056,7 @@
         const form = new FormData();
         form.append('Action', 'issue');
         form.append('LiffAccessToken', accessToken);
-        form.append('EmployAuth', selectedType === '2' ? '2' : '0');
+        form.append('EmployAuth', selectedType);
 
         const response = await fetch(QR_TOKEN, { method: 'POST', body: form });
         const result = await response.json();
@@ -908,7 +1066,7 @@
 
         const inviteUrl = new URL('https://miniapp.line.me/2009866730-52c8hXB5/');
         inviteUrl.searchParams.set('page', 'UserRegistration');
-        inviteUrl.searchParams.set('EmployAuth', selectedType === '2' ? '2' : '0');
+        inviteUrl.searchParams.set('EmployAuth', selectedType);
         inviteUrl.searchParams.set('InviteToken', result.inviteToken);
 
         await window.QRCode.toCanvas(canvas, inviteUrl.toString(), {
@@ -952,7 +1110,7 @@
       if (!canvas || !message || !saveButton || saveButton.hidden) return;
 
       const selectedType = document.querySelector('input[name="userInviteType"]:checked')?.value || '0';
-      const userType = selectedType === '2' ? '管理ユーザー' : '一般ユーザー';
+      const userType = { '0': '一般権限', '2': '担当者', '5': '施設管理者' }[selectedType] || '一般権限';
       const fileName = `招待用QRコード_${userType}.png`;
       try {
         const imageUrl = canvas.toDataURL('image/png');
@@ -995,6 +1153,10 @@
 
     // 招待モーダルを開き、QRコードを未作成状態にする
     function openUserInviteModal() {
+      if (!currentUserHasAuthority([5, 9])) {
+        alert("招待を行う権限がありません。");
+        return;
+      }
       const modal = document.getElementById('userInviteModal');
       if (!modal) return;
       clearInviteQrCode();
@@ -1014,25 +1176,43 @@
       radio.addEventListener('change', clearInviteQrCode);
     });
 
+    // 現在のユーザーが指定権限を持つか、必要に応じて事業所単位で判定する。
+    function currentUserHasAuthority(authorities, compId = null) {
+      if (!Array.isArray(UserData)) return false;
+      if (
+        authorities.includes(9)
+        && UserData.some(item => Number(item.AUTH) === 9)
+      ) {
+        return true;
+      }
+      return UserData.some(item =>
+        authorities.includes(Number(item.AUTH))
+        && (compId === null || String(item.COMP_ID) === String(compId))
+      );
+    }
+
     // ユーザーの権限に応じて招待ボタンの表示を切り替える
     function updateUserInviteButtonVisibility() {
       const button = document.getElementById('userInviteButton');
       if (!button) return;
 
-      const userData = Array.isArray(UserData) && UserData.length > 0 ? UserData[0] : null;
-      const employAuth = Number(userData?.EMPLOY_AUTH ?? -1);
-      const canInvite = [2, 5].includes(employAuth);
-
-      button.style.display = canInvite ? '' : 'none';
+      button.classList.toggle("active", currentUserHasAuthority([5, 9]));
     }
 
-    // ----------------------
-    // ユーザー情報の取得
-    // ----------------------
+    // 募集作成権限に応じてTOPページの新規相談ボタンを表示する。
+    function updateNewRecruitmentButtonVisibility() {
+      const button = document.getElementById('newRecruitmentButton');
+      if (!button) return;
+
+      button.hidden = !currentUserHasAuthority([2, 5, 9]);
+    }
+
+    // ユーザー情報を取得し、権限に応じた画面表示と事業所欄を初期化する。
     let UserData = [];
     let userDataLoaded = false;
     window.currentLineUserId = "";
 
+    // LINE IDに紐づくユーザー情報と所属事業所を取得する。
     async function getUserData() {
       try {
         userDataLoaded = false;
@@ -1045,6 +1225,7 @@
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
+        form.append("LiffAccessToken", liff.getAccessToken());
 
         const response = await fetch(DEMO_API, { method: "POST", body: form });
         if (!response.ok) {
@@ -1057,15 +1238,28 @@
           userDataLoaded = true;
           if (data.length === 0) {
             updateUserInviteButtonVisibility();
+            updateNewRecruitmentButtonVisibility();
             return;
           }
 
           const userData = UserData[0];
+          const isSystemAdmin = currentUserHasAuthority([9]);
           const officeNumbers = [...new Map(
             UserData
-              .filter(item => item.EM_COMP_ID)
-              .map(item => [String(item.EM_COMP_ID), item])
+              .filter(item => item.COMP_ID)
+              .map(item => [String(item.COMP_ID), item])
           ).values()];
+          const actionableOffices = officeNumbers.filter(item =>
+            [2, 5, 9].includes(Number(item.AUTH))
+          );
+          const systemAdminOffices = isSystemAdmin
+            ? (await loadRegistrationOffices()).map(office => ({
+                ...office,
+                AUTH: 9,
+                NAME: userData.NAME
+              }))
+            : [];
+          const applyableOffices = isSystemAdmin ? systemAdminOffices : actionableOffices;
 
           const applyOfficeNumber = document.getElementById("applyOfficeNumber");
           const applyOfficeName = document.getElementById("applyOfficeName");
@@ -1075,9 +1269,9 @@
           if (applyOfficeNumberOptions) {
             applyOfficeNumberOptions.innerHTML = "";
             applyOfficeNameOptions.innerHTML = "";
-            officeNumbers.forEach(item => {
+            applyableOffices.forEach(item => {
               const numberOption = document.createElement("option");
-              numberOption.value = item.EM_COMP_ID || "";
+              numberOption.value = item.COMP_ID || "";
               applyOfficeNumberOptions.appendChild(numberOption);
 
               const nameOption = document.createElement("option");
@@ -1086,6 +1280,7 @@
             });
           }
 
+          // 応募元の事業所番号・名称の入力を照合し、対応する欄を補完する。
           const updateApplyOfficeFields = (source, force = false) => {
             const targetCompId = applyOfficeNumber?.value.trim() || "";
             const targetCompName = applyOfficeName?.value.trim() || "";
@@ -1095,8 +1290,8 @@
               return;
             }
 
-            const matches = officeNumbers.filter(item => {
-              const compId = String(item.EM_COMP_ID || "").trim();
+            const matches = applyableOffices.filter(item => {
+              const compId = String(item.COMP_ID || "").trim();
               const compName = String(item.COMP_NAME || "").trim();
               if (source === "id") return compId.includes(targetCompId);
               return compName.includes(targetCompName);
@@ -1107,7 +1302,7 @@
             }
 
             const exactMatch = matches.find(item => {
-              const compId = String(item.EM_COMP_ID || "").trim();
+              const compId = String(item.COMP_ID || "").trim();
               const compName = String(item.COMP_NAME || "").trim();
               if (source === "id") return compId === targetCompId;
               return compName === targetCompName;
@@ -1121,13 +1316,15 @@
             if (source === "id") {
               applyOfficeName.value = officeRecord ? officeRecord.COMP_NAME || "" : "";
             } else {
-              applyOfficeNumber.value = officeRecord ? String(officeRecord.EM_COMP_ID || "") : "";
+              applyOfficeNumber.value = officeRecord ? String(officeRecord.COMP_ID || "") : "";
             }
           };
 
           if (applyOfficeNumber && applyOfficeName) {
-            applyOfficeNumber.value = userData.EM_COMP_ID || "";
-            const currentOfficeRecord = officeNumbers.find(item => String(item.EM_COMP_ID || "") === applyOfficeNumber.value.trim());
+            applyOfficeNumber.value = applyableOffices.some(item => String(item.COMP_ID) === String(userData.COMP_ID))
+              ? userData.COMP_ID
+              : applyableOffices[0]?.COMP_ID || "";
+            const currentOfficeRecord = applyableOffices.find(item => String(item.COMP_ID || "") === applyOfficeNumber.value.trim());
             applyOfficeName.value = currentOfficeRecord ? currentOfficeRecord.COMP_NAME || "" : "";
             applyOfficeNumber.addEventListener("input", () => updateApplyOfficeFields("id"));
             applyOfficeNumber.addEventListener("change", () => updateApplyOfficeFields("id", true));
@@ -1137,14 +1334,14 @@
 
           const recruitmentCompId = document.getElementById("recruitmentCompId");
           const recruitmentCompName = document.getElementById("recruitmentCompName");
-          const recruitmentOffices = officeNumbers.filter(item =>
-            String(item.EM_COMP_ID || "").trim() && String(item.COMP_NAME || "").trim()
+          const recruitmentOffices = (isSystemAdmin ? systemAdminOffices : actionableOffices).filter(item =>
+            String(item.COMP_ID || "").trim() && String(item.COMP_NAME || "").trim()
           );
 
           //募集ページの事業者番号、事業所名、担当者名を自動入力
           if (recruitmentCompId && recruitmentCompName) {
             recruitmentOffices.forEach(item => {
-              const compId = String(item.EM_COMP_ID).trim();
+              const compId = String(item.COMP_ID).trim();
               const compName = String(item.COMP_NAME).trim();
 
               const idOption = document.createElement("option");
@@ -1159,22 +1356,23 @@
               recruitmentCompName.appendChild(nameOption);
             });
 
+            // 募集フォームの事業所名と事業所番号を相互に同期する。
             const syncRecruitmentOffice = (source) => {
               if (source === "name") {
                 const selectedOption = recruitmentCompName.selectedOptions[0];
                 recruitmentCompId.value = selectedOption?.dataset.officeId || "";
               } else {
                 const officeIndex = recruitmentOffices.findIndex(item =>
-                  String(item.EM_COMP_ID).trim() === recruitmentCompId.value
+                  String(item.COMP_ID).trim() === recruitmentCompId.value
                 );
                 recruitmentCompName.selectedIndex = officeIndex + 1;
               }
               updateRecruitmentPromptButtonState();
             };
 
-            recruitmentCompId.value = userData.EM_COMP_ID || "";
+            recruitmentCompId.value = userData.COMP_ID || recruitmentOffices[0]?.COMP_ID || "";
             const currentOfficeIndex = recruitmentOffices.findIndex(item =>
-              String(item.EM_COMP_ID || "").trim() === recruitmentCompId.value.trim()
+              String(item.COMP_ID || "").trim() === recruitmentCompId.value.trim()
             );
             if (currentOfficeIndex >= 0) {
               recruitmentCompId.selectedIndex = currentOfficeIndex + 1;
@@ -1187,14 +1385,17 @@
           updateRecruitmentPromptButtonState();
           document.getElementById("applydetailManagerName").value = userData.NAME || "";
           updateUserInviteButtonVisibility();
+          updateNewRecruitmentButtonVisibility();
         } else {
           UserData = [];
           updateUserInviteButtonVisibility();
+          updateNewRecruitmentButtonVisibility();
           console.error("ユーザー情報の取得に失敗しました。", data);
         }
       } catch (error) {
         UserData = [];
         userDataLoaded = false;
+        updateNewRecruitmentButtonVisibility();
         console.error("ユーザー情報の取得中にエラーが発生しました。", error);
       }      
     }
@@ -1237,15 +1438,25 @@
       for (const row of officeRows) {
         const officeId = row.querySelector("[data-office-id]");
         const officeName = row.querySelector("[data-office-name]");
+        // 番号と名称の両方が候補から選択され、同じ事業所を指すことを確認する。
+        const officeFromId = getRegistrationOfficeFromField(officeId);
+        const officeFromName = getRegistrationOfficeFromField(officeName);
         if (!officeId.value.trim() || !officeName.value.trim()) {
-          validationMessage.textContent = "すべての事業所番号と事業所名を入力してください。";
+          validationMessage.textContent = "すべての事業所番号と事業所名を入力または候補から選択してください。";
           validationMessage.hidden = false;
           (officeId.value.trim() ? officeName : officeId).focus();
           return false;
         }
+        if (!officeFromId || !officeFromName || officeFromId.COMP_ID !== officeFromName.COMP_ID) {
+          validationMessage.textContent = "事業所名と事業所番号は候補から選択してください。";
+          validationMessage.hidden = false;
+          officeId.focus();
+          return false;
+        }
       }
 
-      const officeIds = officeRows.map(row => row.querySelector("[data-office-id]").value.trim());
+      // 複数行に同一事業所が重複して選ばれていないか確認する。
+      const officeIds = officeRows.map(row => getRegistrationOfficeFromField(row.querySelector("[data-office-id]")).COMP_ID);
       const duplicateOfficeIndex = officeIds.findIndex((officeId, index) => officeIds.indexOf(officeId) !== index);
       if (duplicateOfficeIndex !== -1) {
         validationMessage.textContent = "同じ事業所番号を重複して登録することはできません。";
@@ -1274,6 +1485,7 @@
 
     let registrationOfficeId = 0;
 
+    // 追加ボタンから事業所入力欄一式を複製してフォームに追加する。
     function addRegistrationOffice() {
       const template = document.getElementById("userRegistrationOfficeTemplate");
       const officeRow = template.content.firstElementChild.cloneNode(true);
@@ -1285,10 +1497,44 @@
       officeRow.querySelector("label").htmlFor = officeIdField.id;
       officeRow.querySelectorAll("label")[1].htmlFor = officeNameField.id;
       document.getElementById("userRegistrationOffices").appendChild(officeRow);
+      populateRegistrationOfficeRows();
       officeIdField.focus();
     }
 
     document.getElementById("addRegistrationOffice").addEventListener("click", addRegistrationOffice);
+    // 入力内容に合わせて候補を絞り、編集開始時には候補一覧を開く。
+    document.getElementById("userRegistrationOffices").addEventListener("input", event => {
+      const field = event.target.closest("[data-office-id], [data-office-name]");
+      if (!field) return;
+
+      delete field.dataset.selectedCompId;
+      const row = field.closest("[data-registration-office]");
+      const pairedField = field.matches("[data-office-id]")
+        ? row.querySelector("[data-office-name]")
+        : row.querySelector("[data-office-id]");
+      pairedField.value = "";
+      delete pairedField.dataset.selectedCompId;
+
+      const options = field.closest("[data-office-picker]").querySelector("[data-office-options]");
+      renderRegistrationOfficeOptions(options, field.value);
+      options.hidden = false;
+    });
+    document.getElementById("userRegistrationOffices").addEventListener("focusin", event => {
+      const field = event.target.closest("[data-office-id], [data-office-name]");
+      if (!field) return;
+
+      const options = field.closest("[data-office-picker]").querySelector("[data-office-options]");
+      renderRegistrationOfficeOptions(options, field.value);
+      options.hidden = false;
+    });
+    // 事業所入力欄の外をタップしたら候補リストを閉じる。
+    document.addEventListener("pointerdown", event => {
+      if (event.target.closest("#userRegistrationOffices [data-office-picker]")) return;
+      document.querySelectorAll("#userRegistrationOffices [data-office-options]").forEach(options => {
+        options.hidden = true;
+      });
+    });
+    // 追加した事業所行の削除操作を処理する。
     document.getElementById("userRegistrationOffices").addEventListener("click", event => {
       const removeButton = event.target.closest("[data-remove-office]");
       if (removeButton) {
@@ -1302,29 +1548,48 @@
     async function registerUser(event) {
       event.preventDefault();
 
-      if (!validateUserRegistrationForm()) return;
-
       const message = document.getElementById("userRegistrationMessage");
       const submitButton = document.querySelector("#userRegistrationForm button[type='submit']");
-      const profile = await liff.getProfile();
-
       message.hidden = true;
       submitButton.disabled = true;
 
       try {
+        await loadRegistrationOffices();
+      } catch (error) {
+        message.textContent = error.message || "事業所一覧の取得に失敗しました。";
+        message.hidden = false;
+        submitButton.disabled = false;
+        return;
+      }
+
+      if (!validateUserRegistrationForm()) {
+        submitButton.disabled = false;
+        return;
+      }
+
+      try {
+        const profile = await liff.getProfile();
+
         await getDB_tk();
+        if (!API_TOKEN) {
+          throw new Error("APIトークンを取得できませんでした。");
+        }
 
         const form = new FormData();
         form.append("action", "registerUser");
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
+        form.append("LiffAccessToken", liff.getAccessToken());
         form.append("Offices", JSON.stringify(
           [...document.querySelectorAll("#userRegistrationOffices [data-registration-office]")]
-            .map(row => ({
-              compId: row.querySelector("[data-office-id]").value.trim(),
-              compName: row.querySelector("[data-office-name]").value.trim()
-            }))
+            .map(row => {
+              const office = getRegistrationOfficeFromField(row.querySelector("[data-office-id]"));
+              return {
+                compId: office?.COMP_ID || "",
+                compName: office?.COMP_NAME || ""
+              };
+            })
         ));
         form.append("Name", document.getElementById("userRegistrationName").value.trim());
         form.append("Email", document.getElementById("userRegistrationEmail").value.trim());
@@ -1334,10 +1599,16 @@
         form.append("InviteToken", document.getElementById("InviteToken").value);
 
         const response = await fetch(DEMO_API, { method: "POST", body: form });
-        const result = await response.json();
+        const responseBody = await response.text();
+        let result;
+        try {
+          result = JSON.parse(responseBody);
+        } catch {
+          throw new Error(`登録APIからJSON以外の応答が返されました (HTTP ${response.status}): ${responseBody || "(応答本文なし)"}`);
+        }
 
         if (!response.ok || !result || result.status !== "registerUser") {
-          throw new Error(result.error || "ユーザ情報の登録に失敗しました。");
+          throw new Error(`ユーザー登録APIが失敗しました (HTTP ${response.status}): ${responseBody}`);
         }
 
         const emailAddress = document.getElementById("userRegistrationEmail").value.trim();
@@ -1347,10 +1618,15 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ Email: emailAddress })
           });
-          const mailResult = await mailResponse.json();
-
+          const mailResponseBody = await mailResponse.text();
+          let mailResult;
+          try {
+            mailResult = JSON.parse(mailResponseBody);
+          } catch {
+            throw new Error(`メール送信APIの応答を解析できません (HTTP ${mailResponse.status}): ${mailResponseBody || "(応答本文なし)"}`);
+          }
           if (!mailResponse.ok || !mailResult || mailResult.status !== "sent") {
-            message.textContent = "ユーザ情報は登録しましたが、メール送信に失敗しました。";
+            message.textContent = `ユーザ情報は登録しましたが、メール送信に失敗しました (HTTP ${mailResponse.status}): ${mailResponseBody}`;
             message.hidden = false;
             return;
           }
@@ -1368,7 +1644,7 @@
         go("UserRegistrationComplete");
       } catch (error) {
         console.error("ユーザ情報の登録中にエラーが発生しました。", error);
-        message.textContent = error.message || "ユーザ情報の登録に失敗しました。";
+        message.textContent = error.message || String(error);
         message.hidden = false;
       } finally {
         submitButton.disabled = false;
@@ -1470,6 +1746,11 @@
     // ----------------------
     async function regiRecruitment() {
       if (!validateRecruitmentForm()) return;
+      const recruitmentCompId = document.getElementById("recruitmentCompId").value;
+      if (!currentUserHasAuthority([2, 5, 9], recruitmentCompId)) {
+        alert("選択した事業所で募集を作成する権限がありません。");
+        return;
+      }
 
       await getDB_tk();
       const profile = await liff.getProfile();
@@ -1505,6 +1786,7 @@
       form.append("recruitmentFreeText", recruitmentFreeTextElement.value);
       form.append("recruitmentResultOutput", recruitmentResultOutput.value);
       form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const j = await response.json();
@@ -1531,12 +1813,15 @@
     async function loadRecruitmentData(includeEnded = selectedIncludeEndedRecruitments) {
       try {
         await getDB_tk();
+        const profile = await liff.getProfile();
 
         const form = new FormData();
         form.append("action", "BosyuuIchiranHyouzi");
         form.append("includeEnded", includeEnded ? "1" : "0");
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
+        form.append("LineID", profile.userId);
+        form.append("LiffAccessToken", liff.getAccessToken());
 
         const response = await fetch(DEMO_API, { method: "POST", body: form });
         const data = await response.json();
@@ -1545,10 +1830,11 @@
           recruitmentData = data;
           recruitmentDataIncludesEnded = includeEnded;
         } else {
+          recruitmentData = [];
           console.error("募集情報の取得に失敗しました。", data);
         }
       } catch (error) {
-        recruitmentData = [sampleRecruitmentItem];
+        recruitmentData = [];
         console.error("募集情報の取得中にエラーが発生しました。", error);
       }
 
@@ -1565,6 +1851,7 @@
     }
 
     // 介護レベルを値から変換
+    // DBに保存された介護度コードを画面表示用の名称に変換する。
     function formatCARE_LEVEL(value) {
       if (value === '0') return '申請中';
       if (value === '1') return '要支援1';
@@ -1578,6 +1865,7 @@
     }
 
     // 性別を値から変換
+    // 性別コードを画面表示用の文字列に変換する。
     function formatGender(value) {
       if (value === '0') return '男性';
       if (value === '1') return '女性';
@@ -1585,6 +1873,7 @@
       return '-';
     }
 
+    // 募集データが終了またはキャンセル済みかを判定する。
     function isEndedRecruitment(item) {
       return String(item.FLAG) === '1' || String(item.DELETE_FLAG) === '1';
     }
@@ -1647,6 +1936,7 @@
       openRecruitmentFilter(recruitmentFilterModalMode);
     }
 
+    // 選択された募集一覧の絞り込みまたは並べ替えを反映する。
     async function applyRecruitmentFilter() {
       const sortOnly = recruitmentFilterModalMode === 'sort';
       if (sortOnly) {
@@ -1668,7 +1958,7 @@
     });
 
     // ----------------------
-    // 募集情報一覧の施設名で絞り込みするためのオプションを生成する処理
+    // 募集一覧にある介護レベルから絞り込み候補を生成する。
     // ----------------------
     function buildFacilityFilterOptions() {
       const filter = document.getElementById('facilityFilter');
@@ -1743,6 +2033,7 @@
       sort.value = selectedRecruitmentSort;
     }
 
+    // 現在の募集一覧の並べ替え名と適用中の絞り込み数を表示する。
     function updateRecruitmentControlLabels() {
       const sortLabels = {
         recruitment: '募集順',
@@ -1815,35 +2106,39 @@
         const isEnded = isEndedRecruitment(item);
         card.className = `recruitment-card${isEnded ? ' recruitment-card--ended' : ''}${isApplied ? ' recruitment-card--applied' : ''}`;
 
-        // 募集情報一覧のカードに表示する内容を設定
-        card.innerHTML = `
-          ${isApplied
-            ? '<span class="recruitment-card__status recruitment-card__status--applied">応募済み</span>'
-            : isEnded
-              ? '<span class="recruitment-card__status">募集終了</span>'
-              : ''}
-          <div class="card-body">
-            <div class="card-row">
-              <span class="card-label">施設名:</span>
-              <span class="card-value">${item.COMP_NAME || '-'}</span>
-            </div>
-            <div class="card-row">
-              <span class="card-label">介護レベル:</span>
-              <span class="card-value">${formatCARE_LEVEL(item.CARE_LEVEL)}</span>
-            </div>
-            <div class="card-row">
-              <span class="card-label">年齢:</span>
-              <span class="card-value">${item.AGE || '-'}</span>
-            </div>
-            <div class="card-row">
-              <span class="card-label">性別:</span>
-              <span class="card-value">${formatGender(item.SEX)}</span>
-            </div>
-          </div>
-          <div class="card-footer">
-            詳細を表示 →
-          </div>
-        `;
+        if (isApplied || isEnded) {
+          const status = document.createElement('span');
+          status.className = isApplied
+            ? 'recruitment-card__status recruitment-card__status--applied'
+            : 'recruitment-card__status';
+          status.textContent = isApplied ? '応募済み' : '募集終了';
+          card.appendChild(status);
+        }
+
+        const body = document.createElement('div');
+        body.className = 'card-body';
+        const appendCardRow = (label, value) => {
+          const row = document.createElement('div');
+          row.className = 'card-row';
+          const rowLabel = document.createElement('span');
+          rowLabel.className = 'card-label';
+          rowLabel.textContent = label;
+          const rowValue = document.createElement('span');
+          rowValue.className = 'card-value';
+          rowValue.textContent = value;
+          row.append(rowLabel, rowValue);
+          body.appendChild(row);
+        };
+        appendCardRow('施設名:', item.COMP_NAME || '-');
+        appendCardRow('介護レベル:', formatCARE_LEVEL(item.CARE_LEVEL));
+        appendCardRow('年齢:', item.AGE || '-');
+        appendCardRow('性別:', formatGender(item.SEX));
+        card.appendChild(body);
+
+        const footer = document.createElement('div');
+        footer.className = 'card-footer';
+        footer.textContent = '詳細を表示 →';
+        card.appendChild(footer);
 
         card.addEventListener('click', () => openRecruitmentDetail(item));
         container.appendChild(card);
@@ -1893,6 +2188,11 @@
       const recruitmentCreatorLineId = String(item.CREATE_BY || '').trim();
       const isOwnRecruitment = currentUserLineId && currentUserLineId === recruitmentCreatorLineId;
       const isApplied = appliedRecruitmentIds.has(String(item.REQ_ID));
+      const application = appliedRecruitmentData.find(data => String(data.REQ_ID) === String(item.REQ_ID));
+      const canManageRecruitment = currentUserHasAuthority([2, 5, 9], item.COMP_ID);
+      const canCancelApplication = application
+        && currentUserHasAuthority([2, 5, 9], application.COMP_ID);
+      const canApply = currentUserHasAuthority([2, 5, 9]);
 
       if (isEndedRecruitment(item) && !isApplied) {
         actionButton.textContent = '募集終了';
@@ -1901,27 +2201,34 @@
         actionButton.classList.add('btn-submit');
         actionButton.onclick = null;
         actionButton.setAttribute('aria-label', '募集終了');
-      } else if (isOwnRecruitment) {
+      } else if (isOwnRecruitment && canManageRecruitment) {
         actionButton.textContent = '募集をキャンセル';
         actionButton.disabled = false;
         actionButton.classList.remove('btn-submit');
         actionButton.classList.add('btn-reset');
         actionButton.onclick = () => openCancelConfirmModal();
         actionButton.setAttribute('aria-label', '募集をキャンセル');
-      } else if (isApplied) {
+      } else if (isApplied && canCancelApplication) {
         actionButton.textContent = '応募キャンセル';
         actionButton.disabled = false;
         actionButton.classList.remove('btn-submit');
         actionButton.classList.add('btn-reset');
         actionButton.onclick = () => openCancelConfirmModal('application');
         actionButton.setAttribute('aria-label', '応募キャンセル');
-      } else {
+      } else if (canApply) {
         actionButton.textContent = '応募する';
         actionButton.disabled = false;
         actionButton.classList.remove('btn-reset');
         actionButton.classList.add('btn-submit');
         actionButton.onclick = () => go('Apply');
         actionButton.setAttribute('aria-label', '応募する');
+      } else {
+        actionButton.textContent = '閲覧のみ';
+        actionButton.disabled = true;
+        actionButton.classList.remove('btn-reset');
+        actionButton.classList.add('btn-submit');
+        actionButton.onclick = null;
+        actionButton.setAttribute('aria-label', '閲覧のみ');
       }
     }
 
@@ -1954,6 +2261,7 @@
     // ----------------------
     async function setRecruitmentDetail() {
       await getDB_tk();
+      const profile = await liff.getProfile();
 
       const params = new URLSearchParams(window.location.search);
       const recruitmentID = params.get("recruitmentID");
@@ -1963,6 +2271,8 @@
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", recruitmentID);
+      form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const data = await response.json();
@@ -1987,6 +2297,7 @@
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", recruitmentID.value);
       form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const j = await response.json();
@@ -2012,16 +2323,17 @@
       const recruitmentId = selectedRecruitmentItem?.REQ_ID;
       const application = appliedRecruitmentData.find(item => String(item.REQ_ID) === String(recruitmentId));
       const applicationId = application?.RES_ID;
-      const applicantLineId = application?.OUBOSYA_LINE_ID;
-      if (!applicationId || !applicantLineId) return;
+      if (!applicationId) return;
 
       await getDB_tk();
+      const profile = await liff.getProfile();
       const form = new FormData();
       form.append('action', 'RES_CANCEL');
       form.append('db_token', API_TOKEN);
       form.append('db_ApiKey', DB_API_KEY);
       form.append('OubosyaID', applicationId);
-      form.append('LineID', applicantLineId);
+      form.append('LineID', profile.userId);
+      form.append('LiffAccessToken', liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: 'POST', body: form });
       const result = await response.json();
@@ -2037,6 +2349,12 @@
     // 応募情報をDBに保存する処理
     // ----------------------
     async function regiApply() {
+      const applyOfficeNumber = document.getElementById("applyOfficeNumber").value;
+      if (!currentUserHasAuthority([2, 5, 9], applyOfficeNumber)) {
+        alert("選択した事業所で応募する権限がありません。");
+        return;
+      }
+
       await getDB_tk();
 
       const profile = await liff.getProfile();
@@ -2054,6 +2372,7 @@
       form.append("ManagerName", managerNameInput.value);
       form.append("applyOfficeNumber", applyOfficeNumberElement.value);
       form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const j = await response.json();
@@ -2087,6 +2406,7 @@
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
+        form.append("LiffAccessToken", liff.getAccessToken());
 
         const response = await fetch(DEMO_API, { method: "POST", body: form });
         const data = await response.json();
@@ -2116,6 +2436,7 @@
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
+        form.append("LiffAccessToken", liff.getAccessToken());
         form.append("showMatched", showMatchedApprovalApplications ? "1" : "0");
 
         const response = await fetch(DEMO_API, { method: "POST", body: form });
@@ -2170,6 +2491,7 @@
       document.body.classList.remove('filter-modal-open');
     }
 
+    // 応募一覧の現在の絞り込みまたは並べ替えを解除する。
     async function clearApprovalFilter() {
       if (approvalFilterModalMode === 'sort') {
         selectedApprovalSort = 'application';
@@ -2196,6 +2518,7 @@
       closeApprovalFilter();
     }
 
+    // 現在の応募一覧の並べ替え名と適用中の絞り込み数を表示する。
     function updateApprovalControlLabels() {
       const sortLabels = {
         application: '応募順',
@@ -2251,6 +2574,7 @@
       sort.value = selectedApprovalSort;
     }
 
+    // マッチング済み応募を含めるチェック状態を画面に反映する。
     function buildApprovalMatchedFilterOption() {
       const checkbox = document.getElementById('approvalMatchedFilter');
       if (!checkbox) return;
@@ -2290,33 +2614,63 @@
         card.className = `recruitment-card${isMatched ? ' recruitment-card--matched' : ''}`;
         card.onclick = () => openApprovalDetail(item);
 
-        card.innerHTML = `
-          ${isMatched ? '<span class="recruitment-card__status">マッチング済み</span>' : ''}
-          <input type="hidden" id="ApprovalRecruitmentId" name="ApprovalRecruitmentId" value="${item.REQ_REQ_ID}" />
-          <div class="card-header"> 
-            <h3 class="card-title">${item.SISETU_COMP_NAME || '-'}</h3>
-          </div>
-            <div class="card-row">
-              <span class="card-label">担当者名</span>
-              <span class="card-value">${item.RES_NAME || '-'}</span>
-            </div>
-            <div class="card-row">
-              <span class="card-label">住所</span>
-              <span class="card-value">${(item.ADDRESS1 || '') + (item.ADDRESS2 || '') + (item.ADDRESS3 || '') || '-'}</span>
-            </div>
-          </div>
-          <div class="card-footer">詳細を表示 →</div>
-        `;
+        if (isMatched) {
+          const status = document.createElement('span');
+          status.className = 'recruitment-card__status';
+          status.textContent = 'マッチング済み';
+          card.appendChild(status);
+        }
+
+        const recruitmentId = document.createElement('input');
+        recruitmentId.type = 'hidden';
+        recruitmentId.id = 'ApprovalRecruitmentId';
+        recruitmentId.name = 'ApprovalRecruitmentId';
+        recruitmentId.value = item.REQ_REQ_ID;
+        card.appendChild(recruitmentId);
+
+        const header = document.createElement('div');
+        header.className = 'card-header';
+        const title = document.createElement('h3');
+        title.className = 'card-title';
+        title.textContent = item.SISETU_COMP_NAME || '-';
+        header.appendChild(title);
+        card.appendChild(header);
+
+        const appendCardRow = (label, value) => {
+          const row = document.createElement('div');
+          row.className = 'card-row';
+          const rowLabel = document.createElement('span');
+          rowLabel.className = 'card-label';
+          rowLabel.textContent = label;
+          const rowValue = document.createElement('span');
+          rowValue.className = 'card-value';
+          rowValue.textContent = value;
+          row.append(rowLabel, rowValue);
+          card.appendChild(row);
+        };
+        appendCardRow('担当者名', item.RES_NAME || '-');
+        appendCardRow(
+          '住所',
+          (item.ADDRESS1 || '') + (item.ADDRESS2 || '') + (item.ADDRESS3 || '') || '-'
+        );
+
+        const footer = document.createElement('div');
+        footer.className = 'card-footer';
+        footer.textContent = '詳細を表示 →';
+        card.appendChild(footer);
 
         card.addEventListener('click', () => openApprovalDetail(item));
         container.appendChild(card);
       });
     }
 
+    // 応募の承認権限とマッチング状態に応じて承認ボタンを設定する。
     function updateApprovalActionButton(item) {
       const button = document.getElementById('approvalConfirmButton');
       if (!button) return;
 
+      const canApprove = currentUserHasAuthority([2, 5, 9], item?.REQ_COMP_ID);
+      button.hidden = !canApprove;
       const isMatched = Number(item?.RES_MATCHING ?? item?.MATCHING ?? 0) === 1;
       button.disabled = isMatched;
       button.textContent = isMatched ? 'マッチング済み' : '承認する';
@@ -2353,12 +2707,15 @@
 
       const params = new URLSearchParams(window.location.search);
       const ApprovalID = params.get("ApprovalID");
+      const profile = await liff.getProfile();
       const form = new FormData();
 
       form.append("action", "OuboSyousaiHyouzi");
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("ApprovalID", ApprovalID);
+      form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const data = await response.json();
@@ -2372,6 +2729,11 @@
     // 応募者を承認し、募集・応募テーブルのフラグを更新する
     // ----------------------
     async function changeFlag() {
+      if (!currentUserHasAuthority([2, 5, 9], selectedApprovalItem?.REQ_COMP_ID)) {
+        alert("この応募を承認する権限がありません。");
+        return;
+      }
+
       const isMatched = Number(selectedApprovalItem?.RES_MATCHING ?? selectedApprovalItem?.MATCHING ?? 0) === 1;
       if (isMatched) {
         const button = document.getElementById('approvalConfirmButton');
@@ -2394,6 +2756,7 @@
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", ApprovalDetailRecruitmentId.value);
       form.append("LineID", profile.userId);
+      form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
       const j = await response.json();
@@ -2471,9 +2834,7 @@
         askGemini();
     }
 
-    //----------------------
-    // ai.html を参考にしたAI呼び出し処理
-    //----------------------
+    // 生成した募集文のプロンプトをAI APIへ送信し、生成結果を画面に表示する。
     async function askGemini() {
         const promptInput = document.getElementById('generatedPrompt');
         const sendBtn = document.getElementById('sendBtn');
