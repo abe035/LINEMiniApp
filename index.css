@@ -131,7 +131,8 @@ html, body {
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
-#newRecruitmentButton[hidden] {
+#newRecruitmentButton[hidden],
+#adminPageButton[hidden] {
   display: none;
 }
 
@@ -348,27 +349,6 @@ html, body {
   padding: 12px 14px;
   color: #5f6b66;
   font-size: 1.1rem;
-}
-
-.registration-office-add,
-.registration-office-remove {
-  min-height: 42px;
-  padding: 8px 14px;
-  border: 1px solid #72b88e;
-  border-radius: 10px;
-  background: #ffffff;
-  color: #236d52;
-  font: inherit;
-  font-size: 1.2rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.registration-office-remove {
-  grid-column: 1 / -1;
-  justify-self: start;
-  border-color: #e4b7b7;
-  color: #a33a3a;
 }
 
 @media screen and (max-width: 600px) {
@@ -855,6 +835,47 @@ html, body {
 .invite-modal__button:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+.user-management-controls {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.user-management-controls .list-filter-select {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  margin-bottom: 8px;
+}
+
+.user-management-message {
+  margin: 0 0 12px;
+  color: #21433b;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.user-management-message:empty {
+  display: none;
+}
+
+.user-card__value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.user-card--locked,
+.user-card--locked:hover {
+  background: #eef1ef;
+  border-color: #d5dbd8;
+  cursor: default;
+  transform: none;
+}
+
+.user-card--locked .card-footer {
+  color: #5d746d;
 }
 
 @media screen and (min-width: 701px) {
@@ -1850,4 +1871,483 @@ button {
   margin-bottom: 12px;
 }
 
+}
+/* TOPページ右上のアカウントボタン（ログイン中の事業所の確認・変更） */
+.account-button {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #287c59;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(40, 124, 89, 0.28);
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.account-button[hidden] {
+  display: none;
+}
+
+.account-button:hover,
+.account-button:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 20px rgba(40, 124, 89, 0.32);
+}
+
+.account-button:focus-visible {
+  outline: 3px solid rgba(54, 150, 100, 0.4);
+  outline-offset: 3px;
+}
+
+.account-button__icon {
+  width: 26px;
+  height: 26px;
+  fill: currentColor;
+}
+
+.home-page__office {
+  display: inline-block;
+  max-width: 100%;
+  margin: 14px 0 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  color: #287c59;
+  font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+}
+
+.home-page__office[hidden] {
+  display: none;
+}
+
+/* 事業所の選択（起動時のページと切り替えモーダルで共通） */
+.office-select__lead {
+  margin: 0 0 18px;
+  color: #5f8271;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.office-select__lead[hidden] {
+  display: none;
+}
+
+.office-switch__user {
+  margin: 0;
+  color: #21433b;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.office-switch__user:empty {
+  display: none;
+}
+
+.office-choice-list {
+  display: grid;
+  gap: 12px;
+}
+
+.office-choice {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-height: 64px;
+  padding: 14px 16px;
+  padding-right: 96px;
+  border: 1px solid rgba(50, 125, 91, 0.22);
+  border-radius: 14px;
+  background: #ffffff;
+  color: #21433b;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.office-choice:hover,
+.office-choice:focus-visible {
+  border-color: #287c59;
+  background: #f3fbf5;
+}
+
+.office-choice:focus-visible {
+  outline: 3px solid rgba(54, 150, 100, 0.35);
+  outline-offset: 2px;
+}
+
+.office-choice--marked {
+  border: 2px solid #287c59;
+  background: #e6f6e9;
+}
+
+.office-choice__name {
+  font-size: 1.2rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.office-choice__meta {
+  color: #5f8271;
+  font-size: 0.95rem;
+}
+
+.office-choice__badge {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  transform: translateY(-50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #287c59;
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+/* 管理画面：事業所情報の編集ボタン */
+.user-management-office-edit {
+  flex: none;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.user-management-office-edit:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 管理画面：ユーザーを事業所から外す（取り消せない操作なので、ほかの操作と分けて置く） */
+.danger-zone {
+  margin-top: 32px;
+  padding: 18px 18px 20px;
+  border: 1px solid #f1c4c8;
+  border-radius: 16px;
+  background: #fff7f7;
+}
+
+.danger-zone__title {
+  margin: 0 0 8px;
+  color: #a4262c;
+  font-size: 1.2rem;
+}
+
+.danger-zone__text {
+  margin: 0 0 16px;
+  color: #6b4a4c;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.btn-danger {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #c8333b;
+  color: #b3262e;
+  box-shadow: none;
+}
+
+.btn-danger:hover,
+.btn-danger:focus-visible {
+  background: #c8333b;
+  color: #ffffff;
+}
+
+.btn-danger:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* 複数のエラーを改行で並べて表示する */
+.validation-message {
+  white-space: pre-line;
+}
+
+.validation-message:empty {
+  display: none;
+}
+
+/* アカウントモーダルのマイページボタン */
+.account-menu__mypage {
+  flex: none;
+  width: 100%;
+}
+
+/* マイページ */
+.mypage .mypage-card {
+  margin-bottom: 20px;
+}
+
+.mypage-card__title {
+  margin: 0 0 18px;
+  color: #21433b;
+  font-size: 1.4rem;
+}
+
+.mypage-card__note {
+  margin: 6px 0 0;
+  color: #5f8271;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.mypage-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: #21433b;
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.mypage-card__toggle input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: #287c59;
+}
+
+.mypage input[aria-invalid="true"] {
+  border-color: #dc3545;
+  box-shadow: 0 0 0 4px rgba(220, 53, 69, 0.12);
+}
+
+.mypage-office-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mypage-office-list__item {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  padding-right: 96px;
+  border: 1px solid rgba(50, 125, 91, 0.18);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.mypage-office-list__name {
+  font-size: 1.1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mypage-office-list__auth {
+  color: #5f8271;
+  font-size: 0.95rem;
+}
+
+/* 管理画面：パスワードのリセット */
+.reset-zone {
+  margin-top: 32px;
+  padding: 18px 18px 20px;
+  border: 1px solid rgba(50, 125, 91, 0.22);
+  border-radius: 16px;
+  background: #f5fbf6;
+}
+
+.reset-zone .btn {
+  width: 100%;
+}
+
+.reset-zone__title {
+  margin: 0 0 8px;
+  color: #21433b;
+  font-size: 1.2rem;
+}
+
+.reset-zone .danger-zone__text {
+  color: #5f8271;
+}
+
+.password-reset__value-row {
+  display: flex;
+  gap: 10px;
+}
+
+.password-reset__value {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 2px solid #287c59;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #21433b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  box-sizing: border-box;
+}
+
+.password-reset__copy {
+  flex: none;
+  min-width: 88px;
+}
+
+.password-reset__steps {
+  margin: 0;
+  padding-left: 1.4em;
+  color: #21433b;
+  font-size: 1rem;
+  line-height: 1.7;
+}
+
+.password-reset__close {
+  flex: none;
+  width: 100%;
+}
+
+/* 募集内容の修正中の案内 */
+.recruitment-edit-note {
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  border-left: 4px solid #287c59;
+  border-radius: 8px;
+  background: #e6f6e9;
+  color: #21433b;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+.recruitment-edit-note p {
+  margin: 0;
+}
+
+.recruitment-edit-note p + p {
+  margin-top: 4px;
+}
+
+.recruitment-edit-note[hidden],
+.recruitment-edit-note p[hidden],
+.danger-zone[hidden] {
+  display: none;
+}
+
+/* ユーザ登録のお知らせページ */
+.registration-notice__icon {
+  background: #dc3545;
+}
+
+.registration-notice__icon--done {
+  background: #4d9d77;
+}
+
+.registration-notice__message {
+  white-space: pre-line;
+}
+
+/* TOPページ：読み込み中・未登録の案内・運営者情報 */
+.home__buttons[hidden],
+.guest-guide[hidden],
+.operator-info[hidden],
+.home-page__loading[hidden] {
+  display: none;
+}
+
+.home-page__loading {
+  margin: 24px 0;
+  text-align: center;
+  color: #6b8c7c;
+  font-size: 0.95rem;
+}
+
+.guest-guide {
+  margin: 8px 0 0;
+  padding: 20px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(33, 67, 59, 0.08);
+  color: #21433b;
+  line-height: 1.7;
+}
+
+.guest-guide__title {
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+
+.guest-guide__title:not(:first-child) {
+  margin-top: 18px;
+}
+
+.guest-guide__text,
+.guest-guide__note {
+  margin: 0 0 12px;
+  font-size: 0.95rem;
+}
+
+.guest-guide__steps {
+  margin: 0;
+  padding-left: 1.4em;
+  font-size: 0.95rem;
+}
+
+.guest-guide__steps li + li {
+  margin-top: 6px;
+}
+
+.guest-guide__note {
+  margin: 14px 0 0;
+  color: #6b8c7c;
+  font-size: 0.85rem;
+}
+
+.operator-info {
+  margin-top: 28px;
+  padding-top: 14px;
+  border-top: 1px solid #dfe9e4;
+  color: #6b8c7c;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.operator-info__row {
+  margin: 0 0 4px;
+}
+
+.operator-info__row[hidden] {
+  display: none;
+}
+
+.operator-info__label {
+  display: inline-block;
+  min-width: 6.5em;
+  font-weight: 600;
+}
+
+.operator-info a {
+  color: #2f7d5b;
+  word-break: break-all;
+}
+
+.home-load-error__detail {
+  margin: 0 0 14px;
+  word-break: break-all;
+}
+
+.home-load-error__detail:empty {
+  display: none;
 }
