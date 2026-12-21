@@ -3,7 +3,6 @@
 <head>
   <meta charset="UTF-8">
   <script src="https://test-line.marble-net.com/config.js"></script>
-  <script src="https://static.line-scdn.net/liff/edge/versions/2.22.3/sdk.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="index.css" />
   <title>CareRing虹の架け橋</title>
@@ -12,8 +11,31 @@
   <div id="API_KEY" class="page"></div>
   <div id="API_TOKEN" class="page"></div>
 
+  <!-- 起動中ページ（読み込み中・読み込み失敗）。最初に表示し、開く画面が決まったら切り替える -->
+  <div id="Startup" class="page active">
+    <div class="startup">
+      <div id="startupSpinner" class="startup__spinner" aria-hidden="true"></div>
+      <div id="startupErrorIcon" class="completion-icon registration-notice__icon" aria-hidden="true" hidden>!</div>
+      <h1 id="startupTitle" class="startup__title" role="status">読み込み中…</h1>
+      <p id="startupMessage" class="startup__message" role="alert"></p>
+      <button type="button" id="startupReloadButton" class="btn btn-submit startup__reload" onclick="window.location.reload()" hidden>再読み込み</button>
+    </div>
+  </div>
+
+  <!-- LINEアプリの外（SafariやChromeなど）で開いたときの案内ページ -->
+  <div id="OpenInLine" class="page">
+    <div class="startup">
+      <div class="completion-icon registration-notice__icon" aria-hidden="true">!</div>
+      <h1 class="startup__title">LINEアプリで開いてください</h1>
+      <p class="startup__message">このサービスはLINEアプリの中でご利用いただけます。
+下のボタンから開いてください。
+パソコンをお使いの場合は、スマートフォンのLINEアプリから開いてください。</p>
+      <a id="openInLineLink" class="btn btn-submit startup__reload startup__link">LINEで開く</a>
+    </div>
+  </div>
+
   <!-- TOPページ -->
-  <div id="TOP" class="page active home-page">
+  <div id="TOP" class="page home-page">
     <!-- ログイン中の事業所を確認・変更するアカウントボタン -->
     <button id="accountButton" type="button" class="account-button" hidden onclick="openOfficeSwitcher()" aria-label="アカウント（マイページ・事業所の切り替え）" aria-haspopup="dialog">
       <svg class="account-button__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -677,6 +699,7 @@
 
       <div class="recruitment-list" id="recruitmentListContainer">
         <!-- 募集カードがJavaScriptで動的に挿入される -->
+        <div class="empty-message">読み込み中…</div>
       </div>
     </div>
 
@@ -829,8 +852,9 @@
           <datalist id="applyOfficeNumberOptions"></datalist>
         </div>
 
+        <p id="applyMessage" class="validation-message" role="alert"></p>
         <div class="form-actions">
-          <button class="btn btn-submit" onclick="regiApply()">応募する</button>
+          <button type="button" id="applySubmitButton" class="btn btn-submit" onclick="regiApply()">応募する</button>
           <button type="button" class="btn btn-reset" onclick="go('RecruitmentDetail')">戻る</button>
         </div>
       </div>
@@ -885,6 +909,7 @@
 
       <div class="recruitment-list" id="approvalListContainer">
         <!-- 応募者カードがJavaScriptで動的に挿入される -->
+        <div class="empty-message">読み込み中…</div>
       </div>
     </div>
 
@@ -991,71 +1016,161 @@
     // 権限コードを画面表示用の名称に変換する。
     const AUTH_LABELS = { 0: "一般ユーザー", 2: "担当者", 5: "施設管理者", 9: "システム管理者" };
 
-    window.onload = async () => {
+    // LIFF IDはLIFF URLの末尾に表示されるIDを使用
+    const LIFF_ID = "2009866730-52c8hXB5";
+
+    // 読み込みがこの時間を超えたら、待たずにやり直せるよう再読み込みボタンを出す。
+    const STARTUP_SLOW_MS = 15000;
+    let startupSlowTimer = null;
+
+    // 起動中ページの表示を切り替える。stateは loading（読み込み中）/ slow（時間がかかっている）/ error（失敗）。
+    function showStartup(state) {
+      clearTimeout(startupSlowTimer);
+      const isError = state === "error";
+      document.getElementById("startupSpinner").hidden = isError;
+      document.getElementById("startupErrorIcon").hidden = !isError;
+      document.getElementById("startupTitle").textContent = isError ? "読み込めませんでした" : "読み込み中…";
+      document.getElementById("startupMessage").textContent = {
+        slow: "読み込みに時間がかかっています。\n通信環境の良い場所で、再読み込みをお試しください。",
+        // SDKを読み込めないとLINEアプリの中かどうかを判定できないため、その場合だけ両方を案内する。
+        error: "通信環境を確認して、再読み込みしてください。"
+          + (typeof liff === "undefined" ? "\nLINE以外のブラウザで開いている場合は、LINEアプリから開いてください。" : "")
+      }[state] || "";
+      document.getElementById("startupReloadButton").hidden = state === "loading";
+      go("Startup");
+
+      if (state === "loading") {
+        startupSlowTimer = setTimeout(() => {
+          if (isStartupVisible()) showStartup("slow");
+        }, STARTUP_SLOW_MS);
+      }
+    }
+
+    function isStartupVisible() {
+      return document.getElementById("Startup").classList.contains("active");
+    }
+
+    // LINEアプリの外で開いた人に案内を表示する。招待や通知のリンクは、その内容を引き継いで開き直せるようにする。
+    function showOpenInLine() {
+      const current = new URLSearchParams(window.location.search);
+      // LIFFのURLから来た直後は、元のクエリが liff.state にまとめて入っていることがある。
+      const state = current.get("liff.state") || "";
+      const original = new URLSearchParams(state.includes("?") ? state.slice(state.indexOf("?")) : "");
+      const url = new URL(`https://miniapp.line.me/${LIFF_ID}/`);
+      ["page", "InviteToken", "recruitmentID", "ApprovalID"].forEach(name => {
+        const value = current.get(name) || original.get(name);
+        if (value) url.searchParams.set(name, value);
+      });
+      document.getElementById("openInLineLink").href = url.toString();
+      go("OpenInLine");
+    }
+
+    window.onload = () => {
+      showStartup("loading");
+
       const script = document.createElement("script");
       script.src = "https://static.line-scdn.net/liff/edge/versions/2.22.3/sdk.js";
-      document.head.appendChild(script);
-
       script.onload = async () => {
-        // LIFF IDはLIFF URLの末尾に表示されるIDを使用
-        await liff.init({ liffId: "2009866730-52c8hXB5" });
-        const params = new URLSearchParams(window.location.search);
-        const page = params.get("page");
-
-        if (page === "UserRegistration") {
-          const invite = await verifyInviteToken(params.get("InviteToken"));
-          if (invite.status === "expired") {
-            showRegistrationNotice({
-              title: "招待QRコードの有効期限が切れています",
-              message: "下のボタンから、招待した管理者に再発行を依頼できます。",
-              canRequestResend: true
-            });
-            return;
-          }
-          if (invite.status !== "valid") {
-            showRegistrationNotice({
-              title: "招待QRコードが無効です",
-              message: "招待した管理者に再発行を依頼してください。"
-            });
-            return;
-          }
-          registrationInvite = invite;
-          registrationInviteVerified = true;
-        }
-
-        await getUserData();
-
-        if (page !== "UserRegistration") {
-          // 応募通知のリンクは募集した事業所あての通知なので、その事業所で自動ログインする。
-          let approvalItem = null;
-          if (params.get("ApprovalID")) {
-            approvalItem = await fetchApprovalDetail();
-          }
-          await chooseOfficeOnStartup(approvalItem?.REQ_COMP_ID ?? null);
-
-          if (params.get("recruitmentID")) {
-            await setRecruitmentDetail();
-          } else if (approvalItem) {
-            openApprovalDetail(approvalItem);
-          } else if (!page) {
-            go("TOP");
-          }
-          await loadRecruitmentData();
-          await loadAppliedRecruitmentData();
-          await loadApplyData();
-          await renderApplyList();
-        }
-
-        // URLクエリに"page"パラメータがあればそのページを表示
-        if (page) {
-          go(page);
-        } else if (!params.get("recruitmentID") && !params.get("ApprovalID")) {
-          go("TOP");
+        try {
+          await startApp();
+        } catch (error) {
+          console.error("起動処理に失敗しました。", error);
+          // すでに画面を開いたあとの失敗では、操作中の画面を差し替えない。
+          if (isStartupVisible()) showStartup("error");
         }
       };
+      script.onerror = () => {
+        console.error("LIFF SDKを読み込めませんでした。");
+        showStartup("error");
+      };
+      document.head.appendChild(script);
     };
 
+    // LIFFを初期化し、URLと登録状況に応じた最初の画面を開く。
+    // 必要な情報を取得できなければ例外を投げ、呼び出し元が再読み込みの案内を表示する。
+    async function startApp() {
+      let initError = null;
+      try {
+        await liff.init({ liffId: LIFF_ID });
+      } catch (error) {
+        initError = error;
+      }
+      // LINEアプリの外では初期化の成否にかかわらず利用できないため、先に案内する。
+      if (!liff.isInClient()) {
+        showOpenInLine();
+        return;
+      }
+      if (initError) throw initError;
+
+      const params = new URLSearchParams(window.location.search);
+      const page = params.get("page");
+
+      if (page === "UserRegistration") {
+        const invite = await verifyInviteToken(params.get("InviteToken"));
+        if (invite.status === "error") {
+          throw new Error("招待QRコードの有効性を確認できませんでした。");
+        }
+        if (invite.status === "expired") {
+          showRegistrationNotice({
+            title: "招待QRコードの有効期限が切れています",
+            message: "下のボタンから、招待した管理者に再発行を依頼できます。",
+            canRequestResend: true
+          });
+          return;
+        }
+        if (invite.status !== "valid") {
+          showRegistrationNotice({
+            title: "招待QRコードが無効です",
+            message: "招待した管理者に再発行を依頼してください。"
+          });
+          return;
+        }
+        registrationInvite = invite;
+        registrationInviteVerified = true;
+      }
+
+      await getUserData();
+      if (!userDataLoaded) {
+        throw new Error("ユーザー情報を取得できませんでした。");
+      }
+
+      if (page === "UserRegistration") {
+        go(page);
+        return;
+      }
+
+      // 未登録の人には案内だけを表示する（招待URLから開いた場合はユーザ登録画面へ進む）。
+      if (!isRegisteredUser()) {
+        showRegistrationNotice({
+          title: "登録されていません",
+          message: "ご利用にはユーザー登録が必要です。\n所属する事業所の管理者から招待を受け取ってください。"
+        });
+        return;
+      }
+
+      // 応募通知のリンクは募集した事業所あての通知なので、その事業所で自動ログインする。
+      const approvalItem = params.get("ApprovalID") ? await requestApprovalDetail() : null;
+      await chooseOfficeOnStartup(approvalItem?.REQ_COMP_ID ?? null);
+
+      if (params.get("recruitmentID")) {
+        await setRecruitmentDetail();
+      } else if (approvalItem) {
+        openApprovalDetail(approvalItem);
+      }
+      // 開く画面の指定がない、または通知の対象が見つからないときはTOPを開く。
+      if (!page && isStartupVisible()) go("TOP");
+
+      await loadRecruitmentData();
+      await loadAppliedRecruitmentData();
+      await loadApplyData();
+      await renderApplyList();
+
+      // URLクエリに"page"パラメータがあればそのページを表示
+      if (page) go(page);
+    }
+
     // 招待トークンをAPIで検証し、状態と招待先の事業所・権限を返す。
+    // 通信やサーバーの失敗は、招待が無効な場合と区別してerrorを返す。
     async function verifyInviteToken(inviteToken) {
       const invalid = { status: "invalid" };
       if (!inviteToken || !/^[a-f0-9]{64}$/.test(inviteToken)) return invalid;
@@ -1066,6 +1181,7 @@
         form.append("InviteToken", inviteToken);
 
         const response = await fetch(QR_TOKEN, { method: "POST", body: form });
+        if (response.status >= 500) return { status: "error" };
         if (!response.ok) return invalid;
         const result = await response.json();
         if (result.status === "expired") return { status: "expired" };
@@ -1080,7 +1196,7 @@
         return invalid;
       } catch (error) {
         console.error("招待QRコードの有効性確認に失敗しました。", error);
-        return invalid;
+        return { status: "error" };
       }
     }
 
@@ -1303,6 +1419,10 @@
       if (["UserManagement", "UserAuthDetail", "OfficeInfoEdit"].includes(id) && !currentUserHasAuthority([5, 9])) {
         alert("管理画面を利用する権限がありません。");
         id = "TOP";
+      }
+
+      if (id === "Apply") {
+        document.getElementById("applyMessage").textContent = "";
       }
 
       // 全てのページ要素を非表示にする
@@ -2008,6 +2128,7 @@
         renderOfficeChoices(document.getElementById("officeSelectList"), offices, readLastOfficeId(), "前回");
         go("OfficeSelect");
       });
+      showStartup("loading");
       await setActiveOffice(selected);
     }
 
@@ -3063,17 +3184,51 @@
     }
 
     // ----------------------
+    // 一覧の読み込み状態（loading / ok / error）と、読み込み中・失敗の表示
+    // ----------------------
+    const listStatus = { recruitment: "loading", applied: "loading", approval: "loading" };
+
+    // 取得の失敗を0件と区別できるよう、理由と再読み込みボタンを表示する。
+    function createListLoadError(message, onReload) {
+      const box = document.createElement("div");
+      box.className = "empty-message list-load-error";
+      box.setAttribute("role", "alert");
+      const text = document.createElement("p");
+      text.className = "list-load-error__text";
+      text.textContent = message;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-submit list-load-error__button";
+      button.textContent = "再読み込み";
+      button.addEventListener("click", onReload);
+      box.append(text, button);
+      return box;
+    }
+
+    // 新規相談一覧で失敗した取得だけをやり直す。
+    async function reloadRecruitmentList() {
+      const failed = { recruitment: listStatus.recruitment === "error", applied: listStatus.applied === "error" };
+      if (failed.recruitment) listStatus.recruitment = "loading";
+      if (failed.applied) listStatus.applied = "loading";
+      renderRecruitmentList();
+      if (failed.recruitment) await loadRecruitmentData();
+      if (failed.applied) await loadAppliedRecruitmentData();
+    }
+
+    // ----------------------
     // 募集情報をDBから取得して画面用データとして保持する処理
     // ----------------------
     async function loadRecruitmentData(includeEnded = selectedIncludeEndedRecruitments) {
+      listStatus.recruitment = "loading";
+      renderRecruitmentList();
       try {
-        await getDB_tk();
+        const dbToken = await getDB_tk();
         const profile = await liff.getProfile();
 
         const form = new FormData();
         form.append("action", "BosyuuIchiranHyouzi");
         form.append("includeEnded", includeEnded ? "1" : "0");
-        form.append("db_token", API_TOKEN);
+        form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
         form.append("LiffAccessToken", liff.getAccessToken());
@@ -3089,12 +3244,15 @@
             || String(item.COMP_ID) === String(activeOffice?.COMP_ID)
           );
           recruitmentDataIncludesEnded = includeEnded;
+          listStatus.recruitment = "ok";
         } else {
           recruitmentData = [];
+          listStatus.recruitment = "error";
           console.error("募集情報の取得に失敗しました。", data);
         }
       } catch (error) {
         recruitmentData = [];
+        listStatus.recruitment = "error";
         console.error("募集情報の取得中にエラーが発生しました。", error);
       }
 
@@ -3143,6 +3301,7 @@
     let selectedIncludeEndedRecruitments = false;
     let recruitmentDataIncludesEnded = false;
     let selectedRecruitmentSort = 'recruitment';
+    let recruitmentData = [];
     let appliedRecruitmentData = [];
     let appliedRecruitmentIds = new Set();
     let selectedRecruitmentItem = null;
@@ -3344,7 +3503,28 @@
       buildRecruitmentSortOptions();
       updateRecruitmentControlLabels();
 
-      const sourceData = selectedApplicationFilter === 'applied'
+      const showsApplied = selectedApplicationFilter === 'applied';
+      const status = showsApplied ? listStatus.applied : listStatus.recruitment;
+      if (status === "loading") {
+        container.innerHTML = '<div class="empty-message">読み込み中…</div>';
+        return;
+      }
+      if (status === "error") {
+        container.appendChild(createListLoadError(
+          "新規相談を読み込めませんでした。通信環境を確認して、再読み込みしてください。",
+          reloadRecruitmentList
+        ));
+        return;
+      }
+      // 応募状況だけ取得できないと「応募済み」が付かないため、一覧の上で知らせる。
+      if (!showsApplied && listStatus.applied === "error") {
+        container.appendChild(createListLoadError(
+          "応募状況を読み込めませんでした。応募済みの相談にも「応募済み」が表示されません。",
+          reloadRecruitmentList
+        ));
+      }
+
+      const sourceData = showsApplied
         ? appliedRecruitmentData
         : recruitmentData;
       const filteredData = Array.isArray(sourceData)
@@ -3356,7 +3536,7 @@
       sortRecruitmentData(filteredData);
 
       if (filteredData.length === 0) {
-        container.innerHTML = '<div class="empty-message">該当する募集情報がありません</div>';
+        container.insertAdjacentHTML('beforeend', '<div class="empty-message">該当する募集情報がありません</div>');
         return;
       }
 
@@ -3536,6 +3716,7 @@
       form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
+      if (response.status >= 500) throw new Error("募集情報の取得に失敗しました。");
       const data = await response.json();
 
       if (Array.isArray(data) && data.length > 0) {
@@ -3617,55 +3798,87 @@
         return;
       }
 
-      await getDB_tk();
+      const message = document.getElementById("applyMessage");
+      const submitButton = document.getElementById("applySubmitButton");
+      message.textContent = "";
+      submitButton.disabled = true;
 
+      try {
+        const result = await requestApply(applyOfficeNumber);
+
+        if (result?.status === "alreadyApplied") {
+          // 詳細画面のボタンも「応募キャンセル」に変わるよう、応募状況を取り直す。
+          await loadAppliedRecruitmentData();
+          message.textContent = "この募集にはすでに応募しています。";
+          return;
+        }
+        if (result?.status !== "Oubo") {
+          throw new Error(result?.error || "応募を登録できませんでした。");
+        }
+
+        await loadAppliedRecruitmentData();
+        await loadApplyData();
+        try {
+          await sendApplyNotification(result.RES_ID);
+        } catch (error) {
+          console.error("応募通知の送信に失敗しました。", error);
+          message.textContent = "応募は登録されましたが、募集した事業所へ通知を送信できませんでした。";
+          return;
+        }
+        go('ApplyComp');
+      } catch (error) {
+        // 登録後に応答だけ届かなかった場合も、サーバーが重複を防ぐため再度押してよい。
+        console.error("応募の登録に失敗しました。", error);
+        message.textContent = "応募を完了できませんでした。通信環境を確認して、もう一度お試しください。";
+      } finally {
+        submitButton.disabled = false;
+      }
+    }
+
+    // 応募をDBに登録し、APIの応答を返す。
+    async function requestApply(applyOfficeNumber) {
+      const dbToken = await getDB_tk();
       const profile = await liff.getProfile();
-      const recruitmentIdInput = document.getElementById("applyRecruitmentId");
-      const bosyuusyaLineIdInput = document.getElementById("BosyuusyaLineId");
-      const applyOfficeNumberElement = document.getElementById("applyOfficeNumber");
-      const recruitmentResultOutput = document.getElementById("applydetailFreeText");
-      const managerNameInput = document.getElementById("applydetailManagerName");
       const form = new FormData();
 
       form.append("action", "Oubo");
-      form.append("db_token", API_TOKEN);
+      form.append("db_token", dbToken);
       form.append("db_ApiKey", DB_API_KEY);
-      form.append("recruitmentID", recruitmentIdInput.value);
-      form.append("ManagerName", managerNameInput.value);
-      form.append("applyOfficeNumber", applyOfficeNumberElement.value);
+      form.append("recruitmentID", document.getElementById("applyRecruitmentId").value);
+      form.append("ManagerName", document.getElementById("applydetailManagerName").value);
+      form.append("applyOfficeNumber", applyOfficeNumber);
       form.append("LineID", profile.userId);
       form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
-      const j = await response.json();
+      return response.json();
+    }
 
-      if (j && j.status === "Oubo") {
-        await loadAppliedRecruitmentData();
-        await loadApplyData();
-        // 応募通知を送信する処理
-        const response = await fetch(OuboTuuchi_API, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            BosyuusyaLineId: bosyuusyaLineIdInput.value,
-            BosyuuInfo: recruitmentResultOutput.value,
-            RES_ID: j.RES_ID
-          })
-        });
-        go('ApplyComp');
-      }
+    // 応募があったことを募集者へ通知する。
+    async function sendApplyNotification(applicationId) {
+      await fetch(OuboTuuchi_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          BosyuusyaLineId: document.getElementById("BosyuusyaLineId").value,
+          BosyuuInfo: document.getElementById("applydetailFreeText").value,
+          RES_ID: applicationId
+        })
+      });
     }
 
     let applyData = [];
 
     // 現在のユーザーが応募した募集情報をAPIから取得して保持する
     async function loadAppliedRecruitmentData() {
+      listStatus.applied = "loading";
+      renderRecruitmentList();
       try {
-        await getDB_tk();
+        const dbToken = await getDB_tk();
         const profile = await liff.getProfile();
         const form = new FormData();
         form.append("action", "MyOuboRecruitmentList");
-        form.append("db_token", API_TOKEN);
+        form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
         form.append("LiffAccessToken", liff.getAccessToken());
@@ -3683,10 +3896,12 @@
           officeApplications.map(item => [String(item.REQ_ID), item])
         ).values()];
         appliedRecruitmentIds = new Set(appliedRecruitmentData.map(item => String(item.REQ_ID)));
+        listStatus.applied = "ok";
         if (selectedRecruitmentItem) updateRecruitmentDetailActionButton(selectedRecruitmentItem);
       } catch (error) {
         appliedRecruitmentData = [];
         appliedRecruitmentIds = new Set();
+        listStatus.applied = "error";
         console.error("応募履歴の取得中にエラーが発生しました", error);
       }
       renderRecruitmentList();
@@ -3696,13 +3911,23 @@
     // 応募情報をDBから取得して画面用データとして保持する処理
     //----------------------
     async function loadApplyData() {
+      // どの事業所でも一般ユーザーの人には閲覧権限がなくAPIが拒否するため、取得せず0件として扱う。
+      if (!UserData.some(item => [2, 5, 9].includes(Number(item.AUTH)))) {
+        applyData = [];
+        listStatus.approval = "ok";
+        renderApplyList();
+        return;
+      }
+
+      listStatus.approval = "loading";
+      renderApplyList();
       try {
-        await getDB_tk();
+        const dbToken = await getDB_tk();
         const profile = await liff.getProfile();
 
         const form = new FormData();
         form.append("action", "OuboIchiranHyouzi");
-        form.append("db_token", API_TOKEN);
+        form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
         form.append("LineID", profile.userId);
         form.append("LiffAccessToken", liff.getAccessToken());
@@ -3717,14 +3942,18 @@
             isSystemAdminActive()
             || String(item.REQ_COMP_ID) === String(activeOffice?.COMP_ID)
           );
+          listStatus.approval = "ok";
         } else {
           applyData = [];
+          listStatus.approval = "error";
           console.error("応募情報の取得に失敗しました", data);
         }
       } catch (error) {
         applyData = [];
+        listStatus.approval = "error";
         console.error("応募情報の取得中にエラーが発生しました", error);
       }
+      renderApplyList();
     }
 
     let selectedApprovalItem = null;
@@ -3865,6 +4094,18 @@
       buildApprovalMatchedFilterOption();
       updateApprovalControlLabels();
 
+      if (listStatus.approval === "loading") {
+        container.innerHTML = '<div class="empty-message">読み込み中…</div>';
+        return;
+      }
+      if (listStatus.approval === "error") {
+        container.appendChild(createListLoadError(
+          "受入れ応募を読み込めませんでした。通信環境を確認して、再読み込みしてください。",
+          loadApplyData
+        ));
+        return;
+      }
+
       const filteredData = Array.isArray(applyData)
         ? applyData.filter(item => {
             if (!selectedApprovalRecruitmentFilter) return true;
@@ -3975,16 +4216,7 @@
     // ----------------------
     // 応募通知のリンクから遷移した場合、詳細画面に表示する内容を設定する処理
     // ----------------------
-    // 応募IDから応募情報を取得する。取得できなければnullを返す。
-    async function fetchApprovalDetail() {
-      try {
-        return await requestApprovalDetail();
-      } catch (error) {
-        console.error("応募情報の取得中にエラーが発生しました。", error);
-        return null;
-      }
-    }
-
+    // 応募IDから応募情報を取得する。見つからなければnullを返し、通信やサーバーの失敗は例外にする。
     async function requestApprovalDetail() {
       await getDB_tk();
 
@@ -4001,6 +4233,7 @@
       form.append("LiffAccessToken", liff.getAccessToken());
 
       const response = await fetch(DEMO_API, { method: "POST", body: form });
+      if (response.status >= 500) throw new Error("応募情報の取得に失敗しました。");
       const data = await response.json();
 
       return Array.isArray(data) && data.length > 0 ? data[0] : null;

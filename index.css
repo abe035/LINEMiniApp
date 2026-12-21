@@ -2351,3 +2351,76 @@ button {
 .home-load-error__detail:empty {
   display: none;
 }
+
+/* 起動中ページ（読み込み中・読み込み失敗） */
+.startup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.startup [hidden] {
+  display: none;
+}
+
+.startup__spinner {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 20px;
+  border: 5px solid #cfe6d8;
+  border-top-color: #4d9d77;
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: startupSpin 0.9s linear infinite;
+}
+
+.startup__title {
+  margin: 0;
+  color: #21433b;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.startup__message {
+  margin: 14px 0 24px;
+  color: #6b8c7c;
+  font-size: 1rem;
+  line-height: 1.7;
+  white-space: pre-line;
+}
+
+.startup__message:empty {
+  display: none;
+}
+
+.startup__reload {
+  flex: none;
+  width: 100%;
+  max-width: 320px;
+}
+
+@keyframes startupSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* 一覧の取得に失敗したときの案内 */
+.list-load-error__text {
+  margin: 0 0 14px;
+  line-height: 1.7;
+}
+
+.list-load-error__button {
+  width: 100%;
+  max-width: 280px;
+}
+
+/* 「LINEで開く」リンク（ボタンと同じ見た目にする） */
+.startup__link {
+  box-sizing: border-box;
+  text-decoration: none;
+}

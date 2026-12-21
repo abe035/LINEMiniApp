@@ -850,45 +850,85 @@ switch ($action) {
             break;
         }
 
-        // 応募ID割り振りのための処理
-        $stmt = $pdo->query("SELECT COALESCE(MAX(RES_ID), 0) + 1 AS next_id FROM RES_TBL");
-        $nextId = $stmt->fetchColumn();
+        // 重複確認から登録までを1件ずつ処理し、連打や同時送信でも二重に登録されないようにする。
+        // 応募IDの採番も同じロックの中で行う。
+        $apiStage = "応募登録ロック取得";
+        $applyLockName = "RES_TBL_ID_SEQUENCE";
+        $lockStatement = $pdo->prepare("SELECT GET_LOCK(:lockName, 10)");
+        $lockStatement->execute([":lockName" => $applyLockName]);
+        if ((int)$lockStatement->fetchColumn() !== 1) {
+            throw new RuntimeException("応募登録ロックを取得できませんでした。");
+        }
 
-        $stmt = $pdo->prepare("
-            INSERT INTO `RES_TBL` (
-                `RES_ID`,
-                `REQ_ID`,
-                `COMP_ID`,
-                `NAME`,
-                `CREATE_AT`,
-                `CREATE_BY`,
-                `UPDATE_AT`,
-                `UPDATE_BY`
-            )VALUES (
-                :RES_ID,
-                :REQ_ID,
-                :COMP_ID,
-                :NAME,
-                :CREATE_AT,
-                :CREATE_BY,
-                :UPDATE_AT,
-                :UPDATE_BY
-            )
-        ");
-        $stmt->execute([
-            ":RES_ID" => $nextId,
-            ":REQ_ID" => $_POST["recruitmentID"],
-            ":COMP_ID" => $_POST["applyOfficeNumber"],
-            ":NAME" => $_POST['ManagerName'],
-            ":CREATE_AT" => $now,
-            ":CREATE_BY" => $_POST["LineID"],
-            ":UPDATE_AT" => $now,
-            ":UPDATE_BY" => $_POST["LineID"]
-        ]);
-        echo json_encode([
-            "status" => "Oubo",
-            "RES_ID" => $nextId
-        ]);
+        try {
+            $apiStage = "応募の重複確認・登録";
+
+            // 同じ人が同じ事業所として応募済みなら登録しない。キャンセルした応募は対象外で、再応募できる。
+            $stmt = $pdo->prepare("
+                SELECT COUNT(*)
+                FROM RES_TBL
+                WHERE REQ_ID = :REQ_ID
+                    AND COMP_ID = :COMP_ID
+                    AND CREATE_BY = :LINE_ID
+                    AND DELETE_FLAG = 0
+            ");
+            $stmt->execute([
+                ":REQ_ID" => $_POST["recruitmentID"] ?? "",
+                ":COMP_ID" => $compId,
+                ":LINE_ID" => $lineId
+            ]);
+            if ((int)$stmt->fetchColumn() > 0) {
+                http_response_code(409);
+                echo json_encode([
+                    "status" => "alreadyApplied",
+                    "error" => "この募集にはすでに応募しています。"
+                ]);
+                break;
+            }
+
+            // 応募ID割り振りのための処理
+            $stmt = $pdo->query("SELECT COALESCE(MAX(RES_ID), 0) + 1 AS next_id FROM RES_TBL");
+            $nextId = $stmt->fetchColumn();
+
+            $stmt = $pdo->prepare("
+                INSERT INTO `RES_TBL` (
+                    `RES_ID`,
+                    `REQ_ID`,
+                    `COMP_ID`,
+                    `NAME`,
+                    `CREATE_AT`,
+                    `CREATE_BY`,
+                    `UPDATE_AT`,
+                    `UPDATE_BY`
+                )VALUES (
+                    :RES_ID,
+                    :REQ_ID,
+                    :COMP_ID,
+                    :NAME,
+                    :CREATE_AT,
+                    :CREATE_BY,
+                    :UPDATE_AT,
+                    :UPDATE_BY
+                )
+            ");
+            $stmt->execute([
+                ":RES_ID" => $nextId,
+                ":REQ_ID" => $_POST["recruitmentID"],
+                ":COMP_ID" => $_POST["applyOfficeNumber"],
+                ":NAME" => $_POST['ManagerName'],
+                ":CREATE_AT" => $now,
+                ":CREATE_BY" => $_POST["LineID"],
+                ":UPDATE_AT" => $now,
+                ":UPDATE_BY" => $_POST["LineID"]
+            ]);
+            echo json_encode([
+                "status" => "Oubo",
+                "RES_ID" => $nextId
+            ]);
+        } finally {
+            $releaseLock = $pdo->prepare("SELECT RELEASE_LOCK(:lockName)");
+            $releaseLock->execute([":lockName" => $applyLockName]);
+        }
         break;
 
     //-------------------------
