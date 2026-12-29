@@ -271,39 +271,90 @@ function denyUnauthorizedAction(string $message = "この操作を行う権限�
     echo json_encode(["error" => $message]);
 }
 
-function lineAccessTokenMatchesUser(string $lineId): bool
+// ----------------------
+// LINEユーザーの本人確認（LIFFのIDトークン検証）
+// ----------------------
+// 画面からは liff.getIDToken() のトークンだけを受け取り、LINEのAPIで検証してユーザーID（sub）を取り出す。
+// 画面から送られたLINE IDは改ざんできるため使わない。取り出したIDは getProfile() の userId と同じ値。
+
+// LIFFアプリを追加しているLINEログインチャネルのチャネルID。
+if (!defined('LINE_LOGIN_CHANNEL_ID')) {
+    define('LINE_LOGIN_CHANNEL_ID', '2009866730');
+}
+
+// IDトークンを検証し、成功したらLINEユーザーIDを返す。
+// 失敗したら null を返し、$errorCode に "expired"（有効期限切れ）/ "unavailable"（LINEに接続できない）/ "invalid" を入れる。
+function verifyLiffIdToken($idToken, ?string &$errorCode = null): ?string
 {
-    static $verifiedUsers = [];
-    if (array_key_exists($lineId, $verifiedUsers)) {
-        return $verifiedUsers[$lineId];
+    $errorCode = null;
+    if (!is_string($idToken) || $idToken === '' || strlen($idToken) > 4096) {
+        $errorCode = 'invalid';
+        return null;
+    }
+    if (!function_exists('curl_init')) {
+        throw new RuntimeException('cURL extension is required to verify the LINE ID token.');
     }
 
-    $accessToken = $_POST["LiffAccessToken"] ?? "";
-    if ($lineId === "" || !is_string($accessToken) || $accessToken === "" || !function_exists("curl_init")) {
-        return $verifiedUsers[$lineId] = false;
-    }
-
-    $request = curl_init("https://api.line.me/v2/profile");
+    $request = curl_init('https://api.line.me/oauth2/v2.1/verify');
     curl_setopt_array($request, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => http_build_query([
+            'id_token' => $idToken,
+            'client_id' => LINE_LOGIN_CHANNEL_ID
+        ]),
+        CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER => ["Authorization: Bearer " . $accessToken],
         CURLOPT_CONNECTTIMEOUT => 5,
         CURLOPT_TIMEOUT => 10
     ]);
     $response = curl_exec($request);
     $status = curl_getinfo($request, CURLINFO_HTTP_CODE);
-    if ($response === false) {
-        error_log("LINE profile verification failed: " . curl_error($request));
-        return $verifiedUsers[$lineId] = false;
+    if ($response === false || $status >= 500) {
+        error_log('LINE ID token verification unavailable: ' . ($response === false ? curl_error($request) : "HTTP {$status}"));
+        $errorCode = 'unavailable';
+        return null;
     }
 
-    $profile = json_decode($response, true);
-    return $verifiedUsers[$lineId] = (
+    $body = json_decode($response, true);
+    if (
         $status === 200
-        && is_array($profile)
-        && isset($profile["userId"])
-        && hash_equals($lineId, (string)$profile["userId"])
-    );
+        && is_array($body)
+        && isset($body['sub'])
+        && is_string($body['sub'])
+        && $body['sub'] !== ''
+        && (string)($body['aud'] ?? '') === (string)LINE_LOGIN_CHANNEL_ID
+    ) {
+        return $body['sub'];
+    }
+
+    $description = is_array($body) ? (string)($body['error_description'] ?? '') : '';
+    $errorCode = stripos($description, 'expired') !== false ? 'expired' : 'invalid';
+    return null;
+}
+
+// 本人確認に失敗したときの応答。画面側は code を見て再読み込みを案内する。
+function respondLineAuthError(?string $errorCode): void
+{
+    if ($errorCode === 'unavailable') {
+        http_response_code(503);
+        echo json_encode([
+            'error' => 'LINEの本人確認に接続できませんでした。時間をおいて再度お試しください。',
+            'code' => 'LINE_AUTH_UNAVAILABLE'
+        ]);
+        return;
+    }
+    http_response_code(401);
+    if ($errorCode === 'expired') {
+        echo json_encode([
+            'error' => 'ログインの有効期限が切れました。再読み込みしてください。',
+            'code' => 'LINE_ID_TOKEN_EXPIRED'
+        ]);
+        return;
+    }
+    echo json_encode([
+        'error' => 'LINEユーザーを確認できませんでした。',
+        'code' => 'LINE_AUTH_FAILED'
+    ]);
 }
 
 // POST データ取得
@@ -335,12 +386,14 @@ $lineBoundActions = [
     "BosyuuSyuusei"
 ];
 if (in_array($action, $lineBoundActions, true)) {
-    $lineId = $_POST["LineID"] ?? "";
-    if (!is_string($lineId) || !lineAccessTokenMatchesUser($lineId)) {
-        http_response_code(403);
-        echo json_encode(["error" => "LINEユーザーを確認できませんでした。"]);
+    $lineAuthError = null;
+    $verifiedLineId = verifyLiffIdToken($_POST["LiffIdToken"] ?? "", $lineAuthError);
+    if ($verifiedLineId === null) {
+        respondLineAuthError($lineAuthError);
         exit;
     }
+    // 以降の処理は $_POST["LineID"] を参照するため、画面から送られた値ではなく検証済みのIDで置き換える。
+    $_POST["LineID"] = $verifiedLineId;
 }
 
 switch ($action) {

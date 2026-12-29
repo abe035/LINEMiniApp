@@ -132,6 +132,7 @@ html, body {
 }
 
 #newRecruitmentButton[hidden],
+#userInviteButton[hidden],
 #adminPageButton[hidden] {
   display: none;
 }

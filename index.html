@@ -69,7 +69,7 @@
           <span class="home-card__description">応募者を確認</span>
         </button>
 
-        <button id="userInviteButton" type="button" onclick="openUserInviteModal()" class="home__buttons__button home-card home-card--approval">
+        <button id="userInviteButton" type="button" hidden onclick="openUserInviteModal()" class="home__buttons__button home-card home-card--approval">
           <span class="home-card__icon" aria-hidden="true">✓</span>
           <span class="home-card__label">ユーザ招待</span>
           <span class="home-card__description">管理者にのみ招待可能</span>
@@ -96,11 +96,6 @@
           <label>所属事業所</label>
           <p class="registration-office-help">招待を作成した管理者が指定した事業所に登録されます。</p>
           <div class="detail-display" id="userRegistrationOfficeDisplay">-</div>
-        </div>
-
-        <div class="form-group">
-          <label>付与される権限</label>
-          <div class="detail-display" id="userRegistrationAuthDisplay">-</div>
         </div>
 
         <p id="userRegistrationAddOfficeNote" class="registration-office-help" hidden>すでにユーザ登録済みのため、所属事業所だけを追加します。氏名やパスワードの入力は不要です。</p>
@@ -1023,14 +1018,18 @@
     const STARTUP_SLOW_MS = 15000;
     let startupSlowTimer = null;
 
-    // 起動中ページの表示を切り替える。stateは loading（読み込み中）/ slow（時間がかかっている）/ error（失敗）。
+    // 起動中ページの表示を切り替える。stateは loading（読み込み中）/ slow（時間がかかっている）/ error（失敗）/ expired（ログイン期限切れ）。
     function showStartup(state) {
       clearTimeout(startupSlowTimer);
-      const isError = state === "error";
+      const isError = state === "error" || state === "expired";
       document.getElementById("startupSpinner").hidden = isError;
       document.getElementById("startupErrorIcon").hidden = !isError;
-      document.getElementById("startupTitle").textContent = isError ? "読み込めませんでした" : "読み込み中…";
+      document.getElementById("startupTitle").textContent = {
+        error: "読み込めませんでした",
+        expired: "ログインの有効期限が切れました"
+      }[state] || "読み込み中…";
       document.getElementById("startupMessage").textContent = {
+        expired: "しばらく時間がたったため、ログインの有効期限が切れました。\n再読み込みしてください。入力中の内容は消えます。",
         slow: "読み込みに時間がかかっています。\n通信環境の良い場所で、再読み込みをお試しください。",
         // SDKを読み込めないとLINEアプリの中かどうかを判定できないため、その場合だけ両方を案内する。
         error: "通信環境を確認して、再読み込みしてください。"
@@ -1246,6 +1245,30 @@
     }
 
     // ----------------------
+    // LINEの本人確認（IDトークン）とDB APIの呼び出し
+    // ----------------------
+    // 送信内容にIDトークンを加える。LINEユーザーIDは送らず、サーバーがトークンを検証して取り出す。
+    function appendLineAuth(form) {
+      const idToken = liff.getIDToken();
+      if (!idToken) throw new Error("LINEのログイン情報を取得できませんでした。");
+      form.append("LiffIdToken", idToken);
+    }
+
+    // DB APIへ送信する。IDトークンの有効期限が切れていたら、再読み込みの案内に切り替える。
+    async function postDemoApi(form) {
+      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      if (response.status === 401) {
+        const body = await response.clone().json().catch(() => null);
+        if (body?.code === "LINE_ID_TOKEN_EXPIRED") {
+          showStartup("expired");
+          // 開き直すまで操作を続けられないため、呼び出し元の処理はここで止める（エラー表示も出さない）。
+          return new Promise(() => {});
+        }
+      }
+      return response;
+    }
+
+    // ----------------------
     // APIトークン取得
     // ----------------------
     let API_TOKEN = "";
@@ -1291,7 +1314,7 @@
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         const responseBody = await response.text();
         let offices;
         try {
@@ -1335,15 +1358,9 @@
       inviteTokenInput.value = params.get("InviteToken") || "";
 
       const officeDisplay = document.getElementById("userRegistrationOfficeDisplay");
-      const authDisplay = document.getElementById("userRegistrationAuthDisplay");
       if (officeDisplay) {
         officeDisplay.textContent = registrationInvite
           ? `${registrationInvite.compName}（${registrationInvite.compId}）`
-          : "-";
-      }
-      if (authDisplay) {
-        authDisplay.textContent = registrationInvite
-          ? (AUTH_LABELS[registrationInvite.auth] || "-")
           : "-";
       }
 
@@ -1490,21 +1507,25 @@
       button.disabled = true;
       try {
         if (!window.QRCode) throw new Error('QRコード生成ライブラリを利用できません。');
-        const accessToken = liff.getAccessToken();
-        if (!accessToken) throw new Error('LINEユーザーを確認できませんでした。');
         const form = new FormData();
         form.append('Action', 'issue');
-        form.append('LiffAccessToken', accessToken);
+        appendLineAuth(form);
         form.append('EmployAuth', selectedType);
         form.append('CompId', selectedCompId);
 
         const response = await fetch(QR_TOKEN, { method: 'POST', body: form });
         const result = await response.json();
+        if (result?.code === 'LINE_ID_TOKEN_EXPIRED') {
+          // 開き直すまで発行できないため、招待画面を閉じて再読み込みを案内する。
+          closeUserInviteModal();
+          showStartup('expired');
+          return;
+        }
         if (!response.ok || !result.inviteToken) {
           throw new Error(result.error || '招待トークンを発行できませんでした。');
         }
 
-        const inviteUrl = new URL('https://miniapp.line.me/2009866730-52c8hXB5/');
+        const inviteUrl = new URL(`https://miniapp.line.me/${LIFF_ID}/`);
         inviteUrl.searchParams.set('page', 'UserRegistration');
         inviteUrl.searchParams.set('InviteToken', result.inviteToken);
 
@@ -1676,11 +1697,10 @@
       form.append("action", action);
       form.append("db_token", token);
       form.append("db_ApiKey", DB_API_KEY);
-      form.append("LineID", window.currentLineUserId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
       Object.entries(params).forEach(([key, value]) => form.append(key, value));
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       const result = await response.json().catch(() => null);
       if (!response.ok || !result || result.error) {
         throw new Error(result?.error || "通信に失敗しました。時間をおいて再度お試しください。");
@@ -2392,7 +2412,8 @@
       const button = document.getElementById('userInviteButton');
       if (!button) return;
 
-      button.classList.toggle("active", currentUserHasAuthority([5, 9]));
+      // 施設管理者（5）とシステム管理者（9）だけに表示する。
+      button.hidden = !currentUserHasAuthority([5, 9]);
     }
 
     // 募集作成権限に応じてTOPページの新規相談ボタンを表示する。
@@ -2421,18 +2442,19 @@
     async function getUserData() {
       try {
         userDataLoaded = false;
-        const profile = await liff.getProfile();
-        window.currentLineUserId = profile.userId;
+        // 自分の募集かどうかなどの表示に使う。本人確認はサーバーがIDトークンを検証して行う。
+        const lineUserId = liff.getDecodedIDToken()?.sub;
+        if (!lineUserId) throw new Error("LINEのユーザー情報を取得できませんでした。");
+        window.currentLineUserId = lineUserId;
         await getDB_tk();
 
         const form = new FormData();
         form.append("action", "getUserData");
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
-        form.append("LineID", profile.userId);
-        form.append("LiffAccessToken", liff.getAccessToken());
+        appendLineAuth(form);
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         if (!response.ok) {
           throw new Error("ユーザー情報の取得に失敗しました。");
         }
@@ -2740,7 +2762,6 @@
       }
 
       try {
-        const profile = await liff.getProfile();
 
         await getDB_tk();
         if (!API_TOKEN) {
@@ -2751,8 +2772,7 @@
         form.append("action", "registerUser");
         form.append("db_token", API_TOKEN);
         form.append("db_ApiKey", DB_API_KEY);
-        form.append("LineID", profile.userId);
-        form.append("LiffAccessToken", liff.getAccessToken());
+        appendLineAuth(form);
         if (!isRegisteredUser()) {
           form.append("Name", document.getElementById("userRegistrationName").value.trim());
           form.append("Email", document.getElementById("userRegistrationEmail").value.trim());
@@ -2761,7 +2781,7 @@
         }
         form.append("InviteToken", document.getElementById("InviteToken").value);
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         const responseBody = await response.text();
         let result;
         try {
@@ -2939,7 +2959,6 @@
       }
 
       await getDB_tk();
-      const profile = await liff.getProfile();
 
       const recruitmentCompIdElement = document.getElementById("recruitmentCompId");
       const recruitmentCompNameElement = document.getElementById("recruitmentCompName");
@@ -2971,10 +2990,9 @@
       form.append("recruitmentStartDateTime", recruitmentStartDateElement.value);
       form.append("recruitmentFreeText", recruitmentFreeTextElement.value);
       form.append("recruitmentResultOutput", recruitmentResultOutput.value);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       const j = await response.json();
 
       // APIのレスポンスで帰ってきた場合、募集情報を再取得して募集完了ページに遷移する
@@ -3223,17 +3241,15 @@
       renderRecruitmentList();
       try {
         const dbToken = await getDB_tk();
-        const profile = await liff.getProfile();
 
         const form = new FormData();
         form.append("action", "BosyuuIchiranHyouzi");
         form.append("includeEnded", includeEnded ? "1" : "0");
         form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
-        form.append("LineID", profile.userId);
-        form.append("LiffAccessToken", liff.getAccessToken());
+        appendLineAuth(form);
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         const data = await response.json();
 
         if (Array.isArray(data)) {
@@ -3702,7 +3718,6 @@
     // ----------------------
     async function setRecruitmentDetail() {
       await getDB_tk();
-      const profile = await liff.getProfile();
 
       const params = new URLSearchParams(window.location.search);
       const recruitmentID = params.get("recruitmentID");
@@ -3712,10 +3727,9 @@
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", recruitmentID);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       if (response.status >= 500) throw new Error("募集情報の取得に失敗しました。");
       const data = await response.json();
 
@@ -3732,16 +3746,14 @@
 
       const recruitmentID = document.getElementById("detailRecruitmentId");
       const form = new FormData();
-      const profile = await liff.getProfile();
 
       form.append("action", "REQ_CANCEL");
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", recruitmentID.value);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       const j = await response.json();
 
       if (j && j.status === "REQ_CANCEL") {
@@ -3769,16 +3781,14 @@
       if (!applicationId) return;
 
       await getDB_tk();
-      const profile = await liff.getProfile();
       const form = new FormData();
       form.append('action', 'RES_CANCEL');
       form.append('db_token', API_TOKEN);
       form.append('db_ApiKey', DB_API_KEY);
       form.append('OubosyaID', applicationId);
-      form.append('LineID', profile.userId);
-      form.append('LiffAccessToken', liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: 'POST', body: form });
+      const response = await postDemoApi(form);
       const result = await response.json();
       if (result && result.status === 'RES_CANCEL') {
         await loadAppliedRecruitmentData();
@@ -3838,7 +3848,6 @@
     // 応募をDBに登録し、APIの応答を返す。
     async function requestApply(applyOfficeNumber) {
       const dbToken = await getDB_tk();
-      const profile = await liff.getProfile();
       const form = new FormData();
 
       form.append("action", "Oubo");
@@ -3847,10 +3856,9 @@
       form.append("recruitmentID", document.getElementById("applyRecruitmentId").value);
       form.append("ManagerName", document.getElementById("applydetailManagerName").value);
       form.append("applyOfficeNumber", applyOfficeNumber);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       return response.json();
     }
 
@@ -3875,15 +3883,13 @@
       renderRecruitmentList();
       try {
         const dbToken = await getDB_tk();
-        const profile = await liff.getProfile();
         const form = new FormData();
         form.append("action", "MyOuboRecruitmentList");
         form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
-        form.append("LineID", profile.userId);
-        form.append("LiffAccessToken", liff.getAccessToken());
+        appendLineAuth(form);
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error("応募履歴の取得に失敗しました");
 
@@ -3923,17 +3929,15 @@
       renderApplyList();
       try {
         const dbToken = await getDB_tk();
-        const profile = await liff.getProfile();
 
         const form = new FormData();
         form.append("action", "OuboIchiranHyouzi");
         form.append("db_token", dbToken);
         form.append("db_ApiKey", DB_API_KEY);
-        form.append("LineID", profile.userId);
-        form.append("LiffAccessToken", liff.getAccessToken());
+        appendLineAuth(form);
         form.append("showMatched", showMatchedApprovalApplications ? "1" : "0");
 
-        const response = await fetch(DEMO_API, { method: "POST", body: form });
+        const response = await postDemoApi(form);
         const data = await response.json();
 
         if (Array.isArray(data)) {
@@ -4222,17 +4226,15 @@
 
       const params = new URLSearchParams(window.location.search);
       const ApprovalID = params.get("ApprovalID");
-      const profile = await liff.getProfile();
       const form = new FormData();
 
       form.append("action", "OuboSyousaiHyouzi");
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("ApprovalID", ApprovalID);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       if (response.status >= 500) throw new Error("応募情報の取得に失敗しました。");
       const data = await response.json();
 
@@ -4261,7 +4263,6 @@
       await getDB_tk();
 
       const form = new FormData();
-      const profile = await liff.getProfile();
       const ApprovalDetailRecruitmentId = document.getElementById("ApprovalDetailRecruitmentId");
       const ApprovalDetailLineId = document.getElementById("ApprovalDetailLineId");
 
@@ -4269,10 +4270,9 @@
       form.append("db_token", API_TOKEN);
       form.append("db_ApiKey", DB_API_KEY);
       form.append("recruitmentID", ApprovalDetailRecruitmentId.value);
-      form.append("LineID", profile.userId);
-      form.append("LiffAccessToken", liff.getAccessToken());
+      appendLineAuth(form);
 
-      const response = await fetch(DEMO_API, { method: "POST", body: form });
+      const response = await postDemoApi(form);
       const j = await response.json();
 
       if (j && j.status === "changeFlag") {
